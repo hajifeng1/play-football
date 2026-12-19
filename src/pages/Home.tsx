@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight, BatteryFull, Brain, Check, Crosshair, Dumbbell, Eye, Flag, Gauge, Pause, Play, RotateCcw, Share2, Shield, Shirt,
+  Sparkles, Swords, Timer, Trophy, Users, Volume2, VolumeX, Wind, Zap,
+} from 'lucide-react'
+import { startGame, stopGame, type GameSession } from '@/game/boot'
+import { KEEPER_PLAYERS, OUTFIELD_PLAYERS, getDefinition } from '@/game/data'
+import { createInitialSnapshot } from '@/game/match'
+import { storage } from '@/game/storage'
+import type { GameCommand, InputAction, Snapshot } from '@/game/types'
+
+const kindName = { shot: '射门', dribble: '过人', pass: '传球', tackle: '防守', support: '辅助' }
+const formatTime = (seconds: number) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`
+
+interface DuelOption { label: string; hint: string; element?: string; disabled?: boolean; command: GameCommand }
+
+function duelOptions(snapshot: Snapshot): DuelOption[] {
+  const duel = snapshot.duel
+  if (!duel) return []
+  const attacker = snapshot.players.find((p) => p.uid === duel.attackerUid)
+  const defender = snapshot.players.find((p) => p.uid === duel.defenderUid)
+  if (duel.kind === 'shot') return [
+    { label: '扑球', hint: '扩大覆盖面积，优先把球挡出', command: { type: 'duel', choice: 'dive' } },
+    { label: '接球', hint: '难度更高，成功可直接获得球权', command: { type: 'duel', choice: 'catch' } },
+  ]
+  if (duel.kind === 'keeperDefense') return [
+    { label: '防过人', hint: '降低对方突破成功率', command: { type: 'duel', choice: 'antiDribble' } },
+    { label: '防射门', hint: '提前封住起脚线路', command: { type: 'duel', choice: 'antiShot' } },
+  ]
+
+  const elementTag = { power: '力', skill: '技', speed: '速' }
+  const specialOption = (player: Snapshot['players'][number] | undefined, kind: 'dribble' | 'pass' | 'shot' | 'tackle', move: 'dribble-special' | 'pass-special' | 'shot-special' | 'tackle-special'): DuelOption[] => {
+    if (!player) return []
+    const skill = getDefinition(player.definitionId).skills.find((s) => s.kind === kind)
+    if (!skill) return []
+    return [{
+      label: skill.name, hint: `球员专技 · ${skill.description}`, element: skill.element ? elementTag[skill.element] : '技',
+      disabled: player.energy < skill.cost * 10,
+      command: { type: 'duelMove', move },
+    }]
+  }
+
+  if (duel.kind === 'carrier' || duel.kind === 'keeperAttack') {
+    if (duel.stage === 'category') return [
+      { label: '过人', hint: '突破面前这名防守者', command: { type: 'duelCategory', category: 'dribble' } },
+      { label: '传球', hint: '把球转移给队友（内含二过一）', command: { type: 'duelCategory', category: 'pass' } },
+      { label: '射门', hint: '抢在封堵前立即起脚', command: { type: 'duelCategory', category: 'shoot' } },
+    ]
+    if (duel.attackCategory === 'dribble') return [
+      { label: '挑球', hint: '轻巧挑球越过防守', element: elementTag.skill, command: { type: 'duelMove', move: 'dribble-lob' } },
+      { label: '人球分过', hint: '速度生吃，成功后高速推进', element: elementTag.speed, command: { type: 'duelMove', move: 'dribble-split' } },
+      { label: '内扣', hint: '力量强吃，并撞开防守者', element: elementTag.power, command: { type: 'duelMove', move: 'dribble-cut' } },
+      ...specialOption(attacker, 'dribble', 'dribble-special'),
+    ]
+    if (duel.attackCategory === 'pass') return [
+      { label: '高传', hint: '力量起高球，越过正面封堵', element: elementTag.power, command: { type: 'duelMove', move: 'pass-lob' } },
+      { label: '贴地', hint: '速度贴地球，拦截窗口极短', element: elementTag.speed, command: { type: 'duelMove', move: 'pass-ground' } },
+      { label: '穿球', hint: '技巧直塞防线身后', element: elementTag.skill, command: { type: 'duelMove', move: 'pass-through' } },
+      ...specialOption(attacker, 'pass', 'pass-special'),
+      { label: '二过一', hint: '时间暂停选做球队友，你绕过防守后回接', element: elementTag.skill, command: { type: 'duelMove', move: 'pass-onetwo' } },
+    ]
+    return [
+      { label: '重射', hint: '力量重炮，球速极快', element: elementTag.power, command: { type: 'duelMove', move: 'shot-power' } },
+      { label: '急坠球', hint: '技巧弧线，下坠后钻向死角', element: elementTag.skill, command: { type: 'duelMove', move: 'shot-drop' } },
+      { label: '急速球', hint: '速度偷袭，出脚即射', element: elementTag.speed, command: { type: 'duelMove', move: 'shot-quick' } },
+      ...specialOption(attacker, 'shot', 'shot-special'),
+    ]
+  }
+
+  // carrierDefense：玩家扮演防守方
+  if (duel.stage === 'category') return [
+    { label: '争抢', hint: '直接对球逼抢（应对过人）', command: { type: 'duelCategory', category: 'contest' } },
+    { label: '防传', hint: '切断传球线路（应对传球）', command: { type: 'duelCategory', category: 'blockpass' } },
+  ]
+  if (duel.defenseCategory === 'contest') return [
+    { label: '铲球', hint: '力量飞铲，正面硬抢', element: elementTag.power, command: { type: 'duelMove', move: 'tackle-power' } },
+    { label: '勾球', hint: '技巧勾球破坏球权', element: elementTag.skill, command: { type: 'duelMove', move: 'tackle-skill' } },
+    { label: '滑球', hint: '速度滑抢，抢先一步', element: elementTag.speed, command: { type: 'duelMove', move: 'tackle-speed' } },
+    ...specialOption(defender, 'tackle', 'tackle-special'),
+  ]
+  return [
+    { label: '封堵', hint: '力量封住传球视线', element: elementTag.power, command: { type: 'duelMove', move: 'block-power' } },
+    { label: '卡位', hint: '技巧卡住接球线路', element: elementTag.skill, command: { type: 'duelMove', move: 'block-skill' } },
+    { label: '中断', hint: '速度上抢，中途截断', element: elementTag.speed, command: { type: 'duelMove', move: 'block-speed' } },
+  ]
+}
+
+export default function Home() {
+  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const sessionRef = useRef<GameSession | null>(null)
+  const [snapshot, setSnapshot] = useState<Snapshot>(() => createInitialSnapshot())
+  const [wins, setWins] = useState(() => storage.get<number>('wins', 0))
+
+  useEffect(() => {
+    if (!canvasRef.current) return
+    sessionRef.current = startGame(canvasRef.current, setSnapshot)
+    return () => { stopGame(); sessionRef.current = null }
+  }, [])
+
+  const command = useCallback((value: GameCommand) => sessionRef.current?.match.dispatch(value), [])
+  const input = (action: InputAction, down: boolean) => command({ type: 'input', action, down })
+  const actionProps = (action: InputAction) => ({
+    onPointerDown: (event: React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); input(action, true) },
+    onPointerUp: (event: React.PointerEvent<HTMLButtonElement>) => { event.preventDefault(); input(action, false) },
+    onPointerCancel: () => input(action, false),
+    onContextMenu: (event: React.MouseEvent) => event.preventDefault(),
+  })
+  const controlled = snapshot.players.find((p) => p.uid === snapshot.selectedId)
+  const controlledDef = controlled ? getDefinition(controlled.definitionId) : null
+  const owner = snapshot.players.find((p) => p.uid === snapshot.ball.ownerId)
+  const finishGame = () => setWins(storage.get<number>('wins', 0))
+  const options = duelOptions(snapshot)
+
+  return (
+    <div className={`app ${snapshot.phase === 'menu' ? 'is-menu' : snapshot.phase === 'roster' ? 'is-roster' : 'is-match'}`}>
+      <div className="noise" />
+      <header className="topbar">
+        <button className="brand" onClick={() => snapshot.phase !== 'roster' && command({ type: 'roster' })} aria-label="返回球员图鉴">
+          <span className="brand-mark"><span>G</span></span>
+          <span><b>无限突破1·成长之路</b><small>INFINITE BREAKTHROUGH · GROWTH</small></span>
+        </button>
+        {(snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'gameover') && (
+          <div className="scoreboard">
+            <div className="score-team home"><span>你的球队</span><b>{snapshot.homeScore}</b></div>
+            <div className="score-center"><span>TIME</span><strong>{formatTime(snapshot.timeLeft)}</strong></div>
+            <div className="score-team away"><b>{snapshot.awayScore}</b><span>赤潮竞技</span></div>
+          </div>
+        )}
+        <div className="top-actions">
+          {(snapshot.phase === 'roster' || snapshot.phase === 'menu') && <span className="win-record"><Trophy size={14} /> 本地胜场 <b>{wins}</b></span>}
+          <button className="icon-button" onClick={() => command({ type: 'mute' })} title="静音 (M)">{snapshot.muted ? <VolumeX /> : <Volume2 />}</button>
+          {(snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'gameover') && !snapshot.duel && <button className="icon-button" onClick={() => command({ type: 'pause' })} title="暂停 (Esc)"><Pause /></button>}
+        </div>
+      </header>
+
+      {snapshot.phase === 'menu' && (
+        <main className="menu-page">
+          <section className="menu-hero">
+            <p className="eyebrow"><span /> SEASON 01 · DYNAMIC FOOTBALL</p>
+            <h1>无限突破<em>1</em><br />成长之路</h1>
+            <p className="menu-sub">镜头始终追随足球的 2D 实时足球：流畅跑动、传控、抢断，碰撞瞬间时间凝固，由你做出过人、传球、射门或扑救的临场决断。</p>
+            <div className="menu-actions">
+              <button className="primary-button" onClick={() => command({ type: 'start' })}><Play />快速开赛</button>
+              <button className="secondary-button" onClick={() => command({ type: 'roster' })}><Users />组建阵容</button>
+            </div>
+            <div className="rule-chips">
+              <span><Timer />90 秒</span><span><Users />4 对 4 + 门将</span><span><Zap />动态跟球视角</span><span><Swords />碰撞临场决断</span>
+            </div>
+          </section>
+          <section className="menu-panel" aria-label="操作说明">
+            <h3><Flag /> 操作一览</h3>
+            <div className="menu-keys">
+              <div><kbd>WASD</kbd><span>移动</span></div>
+              <div><kbd>SHIFT</kbd><span>冲刺</span></div>
+              <div><kbd>F</kbd><span>选择目标传球</span></div>
+              <div><kbd>R</kbd><span>射门（短按）</span></div>
+              <div><kbd>Q / E</kbd><span>专属技能</span></div>
+              <div><kbd>TAB</kbd><span>换人（含门将）</span></div>
+              <div><kbd>ESC</kbd><span>暂停</span></div>
+              <div><kbd>M</kbd><span>静音</span></div>
+            </div>
+            <p className="menu-tip">从主页按 <kbd>Space</kbd> 可直接进入阵容；选好 4 名球员与 1 名门将后，<kbd>Space</kbd> 一键开赛。</p>
+          </section>
+        </main>
+      )}
+
+      {snapshot.phase === 'roster' && (
+        <main className="roster-page">
+          <section className="roster-heading">
+            <div><p className="eyebrow"><span /> SEASON 01 · DYNAMIC FOOTBALL</p><h1>先认识你的<br /><em>决胜球员。</em></h1></div>
+            <div className="roster-intro">
+              <p>镜头跟随足球持续移动，碰撞瞬间进入临场决断。<br />从 9 名场上球员中挑选 4 人，再任命 1 名门将。</p>
+              <div className="rule-chips"><span><Timer />90 秒</span><span><Users />4 对 4 + 门将</span><span><Zap />动态视角</span></div>
+            </div>
+          </section>
+          <section className="player-grid" aria-label="球员图鉴">
+            {OUTFIELD_PLAYERS.map((player) => {
+              const picked = snapshot.selectedOutfield.includes(player.id)
+              const order = snapshot.selectedOutfield.indexOf(player.id)
+              return (
+                <article key={player.id} className={`player-card ${picked ? 'picked' : ''}`}>
+                  <button className="card-select" disabled={snapshot.selectedKeeper === player.id} title={snapshot.selectedKeeper === player.id ? '该球员已出任门将，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'outfield' })}>{picked ? <><Check />首发 {order + 1}</> : snapshot.selectedKeeper === player.id ? <><span />门将任命中</> : <><span />加入阵容</>}</button>
+                  <div className="card-visual">
+                    <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
+                    <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
+                  </div>
+                  <p className="motto">“{player.motto}”</p>
+                  <div className="stats-list five">
+                    <div className="stat-row"><span className="stat-label"><Crosshair />射门</span><span className="stat-track"><span style={{ width: `${player.stats.shoot / 12}%` }} /></span><strong>{player.stats.shoot}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Wind />盘带</span><span className="stat-track"><span style={{ width: `${player.stats.dribble / 12}%` }} /></span><strong>{player.stats.dribble}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Share2 />传球</span><span className="stat-track"><span style={{ width: `${player.stats.pass / 12}%` }} /></span><strong>{player.stats.pass}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Shield />防守</span><span className="stat-track"><span style={{ width: `${player.stats.defense / 12}%` }} /></span><strong>{player.stats.defense}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Swords />抢断</span><span className="stat-track"><span style={{ width: `${player.stats.steal / 12}%` }} /></span><strong>{player.stats.steal}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><BatteryFull />体能</span><span className="stat-track"><span style={{ width: `${player.stats.stamina / 12}%` }} /></span><strong>{player.stats.stamina}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Gauge />速度</span><span className="stat-track"><span style={{ width: `${player.stats.speed / 12}%` }} /></span><strong>{player.stats.speed}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Dumbbell />力量</span><span className="stat-track"><span style={{ width: `${player.stats.power / 12}%` }} /></span><strong>{player.stats.power}</strong></div>
+                    <div className="stat-row"><span className="stat-label"><Brain />技巧</span><span className="stat-track"><span style={{ width: `${player.stats.technique / 12}%` }} /></span><strong>{player.stats.technique}</strong></div>
+                  </div>
+                  <div className="skill-list">
+                    {player.skills.map((skill, index) => <div className="skill-row" key={skill.id}>
+                      <span className={`skill-kind ${skill.kind}`}>{kindName[skill.kind]}{skill.element ? `·${{ power: '力', skill: '技', speed: '速' }[skill.element]}` : ''}</span>
+                      <div><b>{skill.name}<i>{index === 0 ? 'Q' : 'E'} · <Zap />{skill.cost * 10}</i></b><p>{skill.description}</p></div>
+                    </div>)}
+                  </div>
+                  <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
+                </article>
+              )
+            })}
+          </section>
+          <section className="keeper-section" aria-label="门将选择">
+            <h3 className="keeper-title"><Shirt /> 任命门将 · 三选一</h3>
+            <div className="keeper-grid">
+              {KEEPER_PLAYERS.map((player) => {
+                const picked = snapshot.selectedKeeper === player.id
+                return (
+                  <article key={player.id} className={`player-card keeper-card ${picked ? 'picked' : ''}`}>
+                    <button className="card-select" disabled={snapshot.selectedOutfield.includes(player.id)} title={snapshot.selectedOutfield.includes(player.id) ? '该球员已在场上阵容中，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'keeper' })}>{picked ? <><Check />首发门将</> : snapshot.selectedOutfield.includes(player.id) ? <><span />场上出场中</> : <><span />任命门将</>}</button>
+                    <div className="card-visual">
+                      <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
+                      <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
+                    </div>
+                    <p className="motto">“{player.motto}”</p>
+                    <div className="stats-list five">
+                      <div className="stat-row"><span className="stat-label"><Shield />防守</span><span className="stat-track"><span style={{ width: `${player.stats.defense / 12}%` }} /></span><strong>{player.stats.defense}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><Swords />抢断</span><span className="stat-track"><span style={{ width: `${player.stats.steal / 12}%` }} /></span><strong>{player.stats.steal}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><Share2 />传球</span><span className="stat-track"><span style={{ width: `${player.stats.pass / 12}%` }} /></span><strong>{player.stats.pass}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><BatteryFull />体能</span><span className="stat-track"><span style={{ width: `${player.stats.stamina / 12}%` }} /></span><strong>{player.stats.stamina}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><Gauge />速度</span><span className="stat-track"><span style={{ width: `${player.stats.speed / 12}%` }} /></span><strong>{player.stats.speed}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><Dumbbell />力量</span><span className="stat-track"><span style={{ width: `${player.stats.power / 12}%` }} /></span><strong>{player.stats.power}</strong></div>
+                      <div className="stat-row"><span className="stat-label"><Brain />技巧</span><span className="stat-track"><span style={{ width: `${player.stats.technique / 12}%` }} /></span><strong>{player.stats.technique}</strong></div>
+                    </div>
+                    <div className="skill-list">
+                      {player.skills.map((skill, index) => <div className="skill-row" key={skill.id}>
+                        <span className={`skill-kind ${skill.kind}`}>{kindName[skill.kind]}{skill.element ? `·${{ power: '力', skill: '技', speed: '速' }[skill.element]}` : ''}</span>
+                        <div><b>{skill.name}<i>{index === 0 ? 'Q' : 'E'} · <Zap />{skill.cost * 10}</i></b><p>{skill.description}</p></div>
+                      </div>)}
+                    </div>
+                    <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
+                    {player.keeperPassive && <div className="passive keeper-passive"><Sparkles /><div><b>门将被动 · {player.keeperPassive.name}</b><p>{player.keeperPassive.description}</p></div></div>}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+          <div className="selection-spacer" />
+          <section className="start-dock">
+            <div className="selected-faces">
+              {snapshot.selectedOutfield.map((id, index) => <div key={id}><span>0{index + 1}</span><strong className="jersey-mini">#{getDefinition(id).number}</strong><b>{getDefinition(id).name}</b></div>)}
+              {Array.from({ length: 4 - snapshot.selectedOutfield.length }, (_, i) => <div className="empty-face" key={i}><Shirt /><b>待选择</b></div>)}
+              <div><span>GK</span><strong className="jersey-mini">#{getDefinition(snapshot.selectedKeeper).number}</strong><b>{getDefinition(snapshot.selectedKeeper).name}</b></div>
+            </div>
+            <div className="start-copy"><span>DYNAMIC REAL-TIME MATCH</span><b>首发阵容 {snapshot.selectedOutfield.length} / 4 · 门将 1 / 1</b><small>{snapshot.message}</small></div>
+            <button className="primary-button" disabled={snapshot.selectedOutfield.length !== 4 || !snapshot.selectedKeeper} onClick={() => command({ type: 'start' })}>一键开赛 <ArrowRight /></button>
+          </section>
+        </main>
+      )}
+
+      <main className="match-page">
+        <section className="pitch-column">
+          <div className="pitch-shell">
+            <canvas id="game-canvas" ref={canvasRef} className="game-canvas" />
+            {(snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'gameover') && <>
+              <div className="live-message">{snapshot.message}</div>
+              {controlled && controlledDef && <div className="player-hud">
+                <div className="hud-player-line"><span className="hud-number">#{controlledDef.number}</span><b>{controlledDef.name}</b><small>{controlledDef.role}</small><button onClick={() => command({ type: 'switch' })}>TAB 换人</button></div>
+                <div className="energy-track"><span style={{ width: `${controlled.energy / controlled.maxEnergy * 100}%` }} /></div>
+                <div className="hud-skills">
+                  {controlledDef.skills.map((skill, index) => {
+                    const cooldown = controlled.skillCooldowns[index]
+                    const disabled = cooldown > 0 || controlled.energy < skill.cost * 10
+                    return <button key={skill.id} disabled={disabled} {...actionProps(index === 0 ? 'skill1' : 'skill2')}>
+                      <kbd>{index === 0 ? 'Q' : 'E'}</kbd><span>{skill.name}</span><small>{cooldown > 0 ? `${cooldown.toFixed(1)}s` : `体能 ${skill.cost * 10}`}</small>
+                    </button>
+                  })}
+                </div>
+              </div>}
+              <div className="control-hint"><span><kbd>WASD</kbd> 移动</span><span><kbd>SHIFT</kbd> 冲刺</span><span><kbd>F</kbd> 选择目标传球</span><span><kbd>R</kbd> 射门</span><span><kbd>Q/E</kbd> 技能</span><span><kbd>TAB</kbd> 换人</span></div>
+              <div className="realtime-actions">
+                <button {...actionProps('pass')}><kbd>F</kbd><span>传球</span></button>
+                <button className="shoot-action" {...actionProps('shoot')}><kbd>R</kbd><span>射门</span></button>
+              </div>
+              <div className="move-pad">
+                <button className="move-up" {...actionProps('up')}>▲</button><button className="move-left" {...actionProps('left')}>◀</button>
+                <button className="move-down" {...actionProps('down')}>▼</button><button className="move-right" {...actionProps('right')}>▶</button>
+              </div>
+              {owner?.uid === controlled?.uid && <span className="possession-label">控球中</span>}
+            </>}
+          </div>
+        </section>
+      </main>
+
+      {snapshot.duel && <div className="modal-backdrop duel-backdrop"><section className="game-modal duel-modal">
+        <span className="modal-icon"><Swords /></span>
+        <p className="eyebrow">TIME FROZEN · 临场决断</p><h2>{snapshot.duel.title}</h2><p>{snapshot.duel.detail}</p>
+        {snapshot.duel.reveal?.category && <p className="reveal-line"><Eye /> 看破大项：对方选择了「{snapshot.duel.reveal.category}」{snapshot.duel.reveal.move ? ` · 完全看破：将使用 ${snapshot.duel.reveal.move}` : ' · 小项未知'}</p>}
+        <div className="duel-actions">
+          {options.map((option) => <button key={option.label} disabled={option.disabled} onClick={() => command(option.command)}>
+            <b>{option.label}{option.element && <i className="element-tag">{option.element}</i>}</b><small>{option.hint}</small>
+          </button>)}
+        </div>
+      </section></div>}
+      {snapshot.phase === 'paused' && !snapshot.duel && <div className="modal-backdrop"><section className="game-modal pause-modal">
+        <span className="modal-icon"><Pause /></span><p className="eyebrow">MATCH PAUSED</p><h2>比赛暂停</h2><p>动态镜头与所有球员已暂停。</p>
+        <button className="primary-button" onClick={() => command({ type: 'resume' })}><Play />继续比赛</button>
+        <button className="secondary-button" onClick={() => command({ type: 'restart' })}><RotateCcw />重新开赛</button>
+        <button className="text-button" onClick={() => command({ type: 'roster' })}>返回球员图鉴</button>
+        <button className="text-button" onClick={() => command({ type: 'menu' })}>返回主页</button>
+      </section></div>}
+      {snapshot.phase === 'gameover' && <div className="modal-backdrop"><section className={`game-modal result-modal ${snapshot.winner === 'home' ? 'victory' : ''}`}>
+        <span className="modal-icon">{snapshot.winner === 'home' ? <Trophy /> : snapshot.winner === 'draw' ? <Shield /> : <Flag />}</span>
+        <p className="eyebrow">FULL TIME · 比赛结束</p><h2>{snapshot.winner === 'home' ? '绿茵主宰' : snapshot.winner === 'draw' ? '难分高下' : '虽败犹荣'}</h2>
+        <div className="final-score"><span>你的球队</span><b>{snapshot.homeScore}<i>:</i>{snapshot.awayScore}</b><span>赤潮竞技</span></div><p>{snapshot.message}</p>
+        <button className="primary-button" onClick={() => { command({ type: 'restart' }); finishGame() }}><RotateCcw />再战一场</button>
+        <button className="secondary-button" onClick={() => { command({ type: 'roster' }); finishGame() }}><Users />调整阵容</button>
+        <button className="text-button" onClick={() => { command({ type: 'menu' }); finishGame() }}>返回主页</button>
+      </section></div>}
+    </div>
+  )
+}
