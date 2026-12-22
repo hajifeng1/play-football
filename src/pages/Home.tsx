@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowRight, BatteryFull, Brain, Check, Crosshair, Dumbbell, Eye, Flag, Gauge, Pause, Play, RotateCcw, Share2, Shield, Shirt,
   Sparkles, Swords, Timer, Trophy, Users, Volume2, VolumeX, Wind, Zap,
@@ -6,6 +6,8 @@ import {
 import { startGame, stopGame, type GameSession } from '@/game/boot'
 import { KEEPER_PLAYERS, OUTFIELD_PLAYERS, getDefinition } from '@/game/data'
 import { createInitialSnapshot } from '@/game/match'
+import { BOOST_CAP, BOOST_COST, GROW_STATS, PASSIVE2_COST, entryOf, loadGrowth, pullRemote } from '@/game/growth'
+import type { GrowthEntry } from '@/game/growth'
 import { storage } from '@/game/storage'
 import type { GameCommand, InputAction, Snapshot } from '@/game/types'
 
@@ -53,6 +55,7 @@ function duelOptions(snapshot: Snapshot): DuelOption[] {
       ...specialOption(attacker, 'dribble', 'dribble-special'),
     ]
     if (duel.attackCategory === 'pass') return [
+      { label: '直塞', hint: '自动选择最佳接应队友，直接送出', element: elementTag.skill, command: { type: 'duelMove', move: 'pass-auto' } },
       { label: '高传', hint: '力量起高球，越过正面封堵', element: elementTag.power, command: { type: 'duelMove', move: 'pass-lob' } },
       { label: '贴地', hint: '速度贴地球，拦截窗口极短', element: elementTag.speed, command: { type: 'duelMove', move: 'pass-ground' } },
       { label: '穿球', hint: '技巧直塞防线身后', element: elementTag.skill, command: { type: 'duelMove', move: 'pass-through' } },
@@ -85,11 +88,45 @@ function duelOptions(snapshot: Snapshot): DuelOption[] {
   ]
 }
 
+const statGrowName = { dribble: '盘带', stamina: '体能', speed: '速度', power: '力量', technique: '技巧' }
+
+function GrowthPanel({ player, growth, command }: { player: ReturnType<typeof getDefinition>; growth: Record<string, GrowthEntry>; command: (value: GameCommand) => void }) {
+  const entry = entryOf(growth, player.id)
+  return (
+    <div className="growth-panel">
+      <div className="growth-head"><Zap size={12} /> 经验 <b>{entry.xp}</b><small>赛后按胜负 · 进球 · 过人结算</small></div>
+      <div className="growth-stats">
+        {GROW_STATS.map((stat) => {
+          const pct = entry.boost[stat] ?? 0
+          return <button key={stat} className={pct > 0 ? 'grown' : ''} disabled={pct >= BOOST_CAP || entry.xp < BOOST_COST}
+            title={`每点 +1%（消耗 ${BOOST_COST} 经验），单维上限 +${BOOST_CAP}%`}
+            onClick={() => command({ type: 'growStat', id: player.id, stat })}>
+            {statGrowName[stat]} <b>{pct > 0 ? `+${pct}%` : `+1%`}</b>
+          </button>
+        })}
+      </div>
+      {player.passive2 && (
+        <button className={`growth-passive ${entry.passive2 ? 'owned' : ''}`} disabled={entry.passive2 || entry.xp < PASSIVE2_COST}
+          onClick={() => command({ type: 'unlockPassive2', id: player.id })}>
+          {entry.passive2 ? `第二被动已解锁 · ${player.passive2.name}` : `解锁第二被动「${player.passive2.name}」 · ${PASSIVE2_COST} 经验`}
+        </button>
+      )}
+      {entry.passive2 && player.passive2 && <p className="growth-passive-desc">{player.passive2.name}：{player.passive2.description}</p>}
+    </div>
+  )
+}
+
 export default function Home() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const sessionRef = useRef<GameSession | null>(null)
   const [snapshot, setSnapshot] = useState<Snapshot>(() => createInitialSnapshot())
   const [wins, setWins] = useState(() => storage.get<number>('wins', 0))
+  const [, refreshGrowth] = useState(0)
+
+  useEffect(() => {
+    /* 启动时从 Supabase 拉取云端成长存档（未配置则直接返回） */
+    pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
+  }, [])
 
   useEffect(() => {
     if (!canvasRef.current) return
@@ -110,6 +147,36 @@ export default function Home() {
   const owner = snapshot.players.find((p) => p.uid === snapshot.ball.ownerId)
   const finishGame = () => setWins(storage.get<number>('wins', 0))
   const options = duelOptions(snapshot)
+  const growth = useMemo(() => loadGrowth(), [snapshot.revision])
+
+  /* —— 虚拟摇杆：左下角，八向输入 —— */
+  const joystickRef = useRef<HTMLDivElement>(null)
+  const joystickKnobRef = useRef<HTMLSpanElement>(null)
+  const joystickPointer = useRef<number | null>(null)
+  const joystickDir = useRef({ up: false, down: false, left: false, right: false })
+  const updateJoystick = (clientX: number, clientY: number) => {
+    const base = joystickRef.current
+    if (!base) return
+    const rect = base.getBoundingClientRect()
+    const cx = rect.left + rect.width / 2, cy = rect.top + rect.height / 2
+    const radius = rect.width / 2 || 1
+    let dx = (clientX - cx) / radius, dy = (clientY - cy) / radius
+    const mag = Math.hypot(dx, dy)
+    if (mag > 1) { dx /= mag; dy /= mag }
+    const dead = .3
+    const next = { left: dx < -dead, right: dx > dead, up: dy < -dead, down: dy > dead }
+    ;(['up', 'down', 'left', 'right'] as const).forEach((key) => {
+      if (joystickDir.current[key] !== next[key]) { joystickDir.current[key] = next[key]; input(key, next[key]) }
+    })
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = `translate(${dx * 34}px, ${dy * 34}px)`
+  }
+  const resetJoystick = () => {
+    joystickPointer.current = null
+    ;(['up', 'down', 'left', 'right'] as const).forEach((key) => {
+      if (joystickDir.current[key]) { joystickDir.current[key] = false; input(key, false) }
+    })
+    if (joystickKnobRef.current) joystickKnobRef.current.style.transform = 'translate(0px, 0px)'
+  }
 
   return (
     <div className={`app ${snapshot.phase === 'menu' ? 'is-menu' : snapshot.phase === 'roster' ? 'is-roster' : 'is-match'}`}>
@@ -140,11 +207,11 @@ export default function Home() {
             <h1>无限突破<em>1</em><br />成长之路</h1>
             <p className="menu-sub">镜头始终追随足球的 2D 实时足球：流畅跑动、传控、抢断，碰撞瞬间时间凝固，由你做出过人、传球、射门或扑救的临场决断。</p>
             <div className="menu-actions">
-              <button className="primary-button" onClick={() => command({ type: 'start' })}><Play />快速开赛</button>
-              <button className="secondary-button" onClick={() => command({ type: 'roster' })}><Users />组建阵容</button>
+              <button className="primary-button" onClick={() => command({ type: 'kickoff' })}><Play />开球</button>
+              <button className="secondary-button" onClick={() => command({ type: 'roster' })}><Users />球员</button>
             </div>
             <div className="rule-chips">
-              <span><Timer />90 秒</span><span><Users />4 对 4 + 门将</span><span><Zap />动态跟球视角</span><span><Swords />碰撞临场决断</span>
+              <span><Timer />90 分钟</span><span><Users />4 对 4 + 门将</span><span><Zap />动态跟球视角</span><span><Swords />碰撞临场决断</span>
             </div>
           </section>
           <section className="menu-panel" aria-label="操作说明">
@@ -170,7 +237,7 @@ export default function Home() {
             <div><p className="eyebrow"><span /> SEASON 01 · DYNAMIC FOOTBALL</p><h1>先认识你的<br /><em>决胜球员。</em></h1></div>
             <div className="roster-intro">
               <p>镜头跟随足球持续移动，碰撞瞬间进入临场决断。<br />从 9 名场上球员中挑选 4 人，再任命 1 名门将。</p>
-              <div className="rule-chips"><span><Timer />90 秒</span><span><Users />4 对 4 + 门将</span><span><Zap />动态视角</span></div>
+              <div className="rule-chips"><span><Timer />90 分钟</span><span><Users />4 对 4 + 门将</span><span><Zap />动态视角</span></div>
             </div>
           </section>
           <section className="player-grid" aria-label="球员图鉴">
@@ -203,6 +270,7 @@ export default function Home() {
                     </div>)}
                   </div>
                   <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
+                  <GrowthPanel player={player} growth={growth} command={command} />
                 </article>
               )
             })}
@@ -237,6 +305,7 @@ export default function Home() {
                     </div>
                     <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
                     {player.keeperPassive && <div className="passive keeper-passive"><Sparkles /><div><b>门将被动 · {player.keeperPassive.name}</b><p>{player.keeperPassive.description}</p></div></div>}
+                    <GrowthPanel player={player} growth={growth} command={command} />
                   </article>
                 )
               })}
@@ -250,7 +319,9 @@ export default function Home() {
               <div><span>GK</span><strong className="jersey-mini">#{getDefinition(snapshot.selectedKeeper).number}</strong><b>{getDefinition(snapshot.selectedKeeper).name}</b></div>
             </div>
             <div className="start-copy"><span>DYNAMIC REAL-TIME MATCH</span><b>首发阵容 {snapshot.selectedOutfield.length} / 4 · 门将 1 / 1</b><small>{snapshot.message}</small></div>
-            <button className="primary-button" disabled={snapshot.selectedOutfield.length !== 4 || !snapshot.selectedKeeper} onClick={() => command({ type: 'start' })}>一键开赛 <ArrowRight /></button>
+            {snapshot.quickStart
+              ? <button className="primary-button" disabled>{snapshot.selectedOutfield.length === 4 ? '阵容已定 · 正在开局…' : '开球 · 选满自动开局'} <ArrowRight /></button>
+              : <button className="primary-button" disabled={snapshot.selectedOutfield.length !== 4 || !snapshot.selectedKeeper} onClick={() => command({ type: 'start' })}>一键开赛 <ArrowRight /></button>}
           </section>
         </main>
       )}
@@ -277,11 +348,19 @@ export default function Home() {
               <div className="control-hint"><span><kbd>WASD</kbd> 移动</span><span><kbd>SHIFT</kbd> 冲刺</span><span><kbd>F</kbd> 选择目标传球</span><span><kbd>R</kbd> 射门</span><span><kbd>Q/E</kbd> 技能</span><span><kbd>TAB</kbd> 换人</span></div>
               <div className="realtime-actions">
                 <button {...actionProps('pass')}><kbd>F</kbd><span>传球</span></button>
+                <button {...actionProps('skill1')}><kbd>Q</kbd><span>{controlledDef?.skills[0]?.name ?? '技能一'}</span></button>
+                <button {...actionProps('skill2')}><kbd>E</kbd><span>{controlledDef?.skills[1]?.name ?? '技能二'}</span></button>
+                <button className="sprint-action" {...actionProps('sprint')}><kbd>SHIFT</kbd><span>冲刺</span></button>
                 <button className="shoot-action" {...actionProps('shoot')}><kbd>R</kbd><span>射门</span></button>
               </div>
-              <div className="move-pad">
-                <button className="move-up" {...actionProps('up')}>▲</button><button className="move-left" {...actionProps('left')}>◀</button>
-                <button className="move-down" {...actionProps('down')}>▼</button><button className="move-right" {...actionProps('right')}>▶</button>
+              <div className="move-pad joystick" ref={joystickRef}
+                onPointerDown={(event) => { event.preventDefault(); joystickPointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); updateJoystick(event.clientX, event.clientY) }}
+                onPointerMove={(event) => { if (joystickPointer.current === event.pointerId) updateJoystick(event.clientX, event.clientY) }}
+                onPointerUp={(event) => { if (joystickPointer.current === event.pointerId) resetJoystick() }}
+                onPointerCancel={resetJoystick}
+                onContextMenu={(event) => event.preventDefault()}>
+                <span className="joystick-knob" ref={joystickKnobRef} />
+                <span className="joystick-label">移动</span>
               </div>
               {owner?.uid === controlled?.uid && <span className="possession-label">控球中</span>}
             </>}

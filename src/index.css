@@ -93,3 +93,26 @@ svg { width: 18px; height: 18px; stroke-width: 1.8; }
 @media (max-height: 620px) and (min-width: 701px) {
   .player-hud { top: 10px; left: 10px; transform: scale(.85); transform-origin: top left; }.live-message { top: 10px; }.control-hint { bottom: 8px; }.realtime-actions { right: 10px; }
 }
+/* —— 虚拟摇杆（移动端左下角） —— */
+.joystick { border-radius: 50%; border: 1px solid #ffffff2a; background: rgba(7,20,14,.55); backdrop-filter: blur(6px); touch-action: none; cursor: pointer; }
+.joystick-knob { position: absolute; left: 50%; top: 50%; width: 54px; height: 54px; margin: -27px 0 0 -27px; border-radius: 50%; background: #d7ff5530; border: 1px solid #d7ff5577; pointer-events: none; transition: transform .05s; }
+.joystick-label { position: absolute; inset: 0; display: grid; place-items: center; color: #b1c0b5aa; font-size: 9px; letter-spacing: .2em; pointer-events: none; }
+@media (max-width: 760px) {
+  .joystick { display: block; }
+  .realtime-actions { display: grid; grid-template-columns: repeat(3, auto); justify-content: end; }
+  .realtime-actions .sprint-action { border-color: #ffffff55; }
+}
+/* —— 球员成长面板 —— */
+.growth-panel { margin-top: 10px; padding: 10px 12px; border: 1px solid #ffffff1c; border-radius: 8px; background: #0b1a12cc; text-align: left; }
+.growth-head { display: flex; align-items: center; gap: 6px; color: var(--lime); font-size: 10px; }
+.growth-head b { font-size: 13px; }
+.growth-head small { margin-left: auto; color: #7d9184; font-size: 8px; }
+.growth-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 8px; }
+.growth-stats button { padding: 6px 2px; border: 1px solid #ffffff22; border-radius: 5px; background: #122419; color: #cfe0d3; font-size: 9px; cursor: pointer; }
+.growth-stats button b { display: block; color: var(--lime); font-size: 9px; margin-top: 2px; }
+.growth-stats button.grown { border-color: #d7ff5566; background: #1a3323; }
+.growth-stats button:disabled { opacity: .38; cursor: not-allowed; }
+.growth-passive { width: 100%; margin-top: 8px; padding: 7px; border: 1px dashed #d7ff5566; border-radius: 5px; background: #d7ff550d; color: var(--lime); font-size: 9px; cursor: pointer; }
+.growth-passive:disabled { cursor: default; opacity: .6; }
+.growth-passive.owned { border-style: solid; background: #d7ff5522; opacity: 1; font-weight: 700; }
+.growth-passive-desc { margin-top: 6px; color: #91a398; font-size: 8px; line-height: 1.6; }

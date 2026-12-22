@@ -23,6 +23,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('han-rush', '出击摘球', 'tackle', 2, '弃门出击，扩大摘球范围。', 26, 'power'),
     ],
     passive: { name: '门线直觉', description: '自动扑救与接球判定额外提高。' },
+    passive2: { name: '门神降世', description: '全部扑救与接球判定额外提高 6%。' },
     colors: { primary: '#f4b942', secondary: '#4a2f0a', skin: '#d9a47e', hair: '#151210' },
   },
   {
@@ -34,6 +35,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('cen-pos', '指挥防线', 'support', 2, '全队防守提升，并小幅恢复体能。', 18, 'skill'),
     ],
     passive: { name: '零失误', description: '接球类判定失败时，仍有一定概率把球挡出。' },
+    passive2: { name: '永不脱手', description: '接球脱手时，40% 概率仍将球挡出。' },
     colors: { primary: '#a88df2', secondary: '#241b3d', skin: '#c98d66', hair: '#0e0e0e' },
   },
   /* —— 导入球员（数值已为 1200 标度，不再重缩放） —— */
@@ -47,6 +49,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('xuyf-dribble', '碾压式过人', 'dribble', 2, '力量生吃防守者，短时间内极难被抢断。', 32, 'power'),
     ],
     passive: { name: '五星锋芒', description: '所有临场决断的基础成功率额外提高 5%。' },
+    passive2: { name: '星芒爆发', description: '五星锋芒效果翻倍：临场决断基础成功率额外提高 10%。' },
     keeperPassive: { name: '最后的希望 · 守恒', description: '敌方在禁区外射门时扑球必定成功；平时扑球与接球概率相同，且对方射门力量越大，守门成功率越高。' },
     colors: { primary: '#ff4d4d', secondary: '#3d0f0f', skin: '#e9b58d', hair: '#1a1a1a' },
   },
@@ -60,6 +63,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('chensc-dribble', '闪电冲刺', 'dribble', 1, '爆发长途奔袭，摆脱身边所有防守者。', 34, 'speed'),
     ],
     passive: { name: '越跑越快', description: '冲刺消耗降低，摆脱抢断后恢复少量体能。' },
+    passive2: { name: '疾风之影', description: '冲刺消耗进一步降低，摆脱抢断后恢复更多体能。' },
     colors: { primary: '#2b2b2b', secondary: '#101010', skin: '#d9a47e', hair: '#000000' },
   },
   {
@@ -72,6 +76,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('wangs-support', '力量卡位', 'support', 1, '4 秒内大幅提升防守对抗能力。', 24, 'power'),
     ],
     passive: { name: '孤注一掷', description: '射门威力惊人，但防守几乎形同虚设。' },
+    passive2: { name: '炮火连天', description: '所有射门的基础进球率额外提高 8%。' },
     colors: { primary: '#ff6a2b', secondary: '#33150a', skin: '#e8b48c', hair: '#2b1b16' },
   },
   {
@@ -84,6 +89,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('martin-support', '屏障护框', 'support', 1, '4 秒内提升防守与传球稳定性。', 22, 'power'),
     ],
     passive: { name: '人墙本能', description: '防守时移动速度小幅提升。' },
+    passive2: { name: '不动如山', description: '贴身防守时，对方过人成功率额外降低 5%。' },
     colors: { primary: '#2b2b2b', secondary: '#0d1a12', skin: '#8a5a3b', hair: '#111111' },
   },
   {
@@ -96,6 +102,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('xuzw-dribble', '魅影变向', 'dribble', 1, '连续变向晃开防守，获得推进空间。', 30, 'skill'),
     ],
     passive: { name: '五黑洞察', description: '贴身决断中看破小项的概率翻倍。' },
+    passive2: { name: '五黑全视', description: '看破小项的概率提升至 75%。' },
     colors: { primary: '#b04df2', secondary: '#221033', skin: '#edbd96', hair: '#14100e' },
   },
   {
@@ -108,6 +115,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('wangrz-dribble', '蛮牛护球', 'dribble', 1, '用身体护住球权，难以被抢断。', 26, 'power'),
     ],
     passive: { name: '重剑无锋', description: '射门基础威力额外提高 8%。' },
+    passive2: { name: '一锤定音', description: '射门基础威力再提高 8%（与重剑无锋叠加）。' },
     colors: { primary: '#ff4d4d', secondary: '#2a0d0d', skin: '#c98d66', hair: '#101010' },
   },
   {
@@ -120,6 +128,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('liyc-tackle', '流星抢断', 'tackle', 1, '速度滑抢，抢先一步断下皮球。', 26, 'speed'),
     ],
     passive: { name: '行云流水', description: '成功过人后，恢复少量体能。' },
+    passive2: { name: '剑心通明', description: '过人决断的基础成功率额外提高 5%。' },
     colors: { primary: '#4dc3ff', secondary: '#0d2333', skin: '#efbf9d', hair: '#1a1a22' },
   },
   {
@@ -132,6 +141,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('chenmh-tackle', '猎手截击', 'tackle', 1, '速度上抢，中途截断传球。', 26, 'speed'),
     ],
     passive: { name: '暗影潜行', description: '无球跑动速度小幅提升。' },
+    passive2: { name: '影袭', description: '所有抢断判定的成功率额外提高 5%。' },
     colors: { primary: '#8a8a8a', secondary: '#151515', skin: '#e8b48c', hair: '#0e0e0e' },
   },
   {
@@ -144,6 +154,7 @@ const RAW_PLAYERS: PlayerDefinition[] = [
       skill('yuanym-pass', '长传重炮', 'pass', 1, '力量长传直达前场，球速快且稳。', 24, 'power'),
     ],
     passive: { name: '重装铠甲', description: '被抢断判定时，对方成功率小幅降低。' },
+    passive2: { name: '重装碾压', description: '被抢断判定时，对方成功率再降低 5%。' },
     colors: { primary: '#d24d2b', secondary: '#2b0f08', skin: '#d9a47e', hair: '#151210' },
   },
 ]
@@ -162,5 +173,6 @@ export const KEEPER_PLAYERS = PLAYERS.filter((player) => player.keeper || player
 export const getDefinition = (id: string) => PLAYERS.find((player) => player.id === id)!
 export const DEFAULT_OUTFIELD = ['xuyf', 'chensc', 'wangs', 'liyc']
 export const DEFAULT_KEEPER = 'han'
-export const MATCH_DURATION = 90
+/** 一场 = 90 游戏分钟，流速 1 游戏分钟/现实 2 秒（30 倍），实际约 3 分钟 */
+export const MATCH_DURATION = 5400
 export const FIELD = { width: 14, height: 9.1, goalTop: 3.55, goalBottom: 5.55 }

@@ -1,5 +1,6 @@
 import { AudioSystem } from './audio'
-import { DEFAULT_KEEPER, DEFAULT_OUTFIELD, FIELD, KEEPER_PLAYERS, MATCH_DURATION, OUTFIELD_PLAYERS, PLAYERS, getDefinition } from './data'
+import { DEFAULT_KEEPER, DEFAULT_OUTFIELD, FIELD, KEEPER_PLAYERS, MATCH_DURATION, OUTFIELD_PLAYERS, PLAYERS, STAT_MAX, getDefinition } from './data'
+import { addXp, boostPercent, buyBoost, buyPassive2, hasPassive2, PASSIVE2_COST } from './growth'
 import { storage } from './storage'
 import type { AttackCategory, DefenseCategory, DuelChoice, DuelMove, DuelState, GameCommand, InputAction, MatchState, MoveElement, Player, PlayerDefinition, Skill, Snapshot, Team } from './types'
 
@@ -23,7 +24,7 @@ export function createInitialSnapshot(selectedOutfield = DEFAULT_OUTFIELD, selec
     ball: { ownerId: null, x: 7, y: 4.55, vx: 0, vy: 0, pickupDelay: 0, lastTouchTeam: null, shotBy: null, goalIntent: false, keeperJudge: false },
     selectedId: null, locked: false, goalTimer: 0, message: '欢迎来到无限突破1·成长之路',
     logs: [], winner: null, muted, selectedOutfield: [...selectedOutfield], selectedKeeper, shotCharge: 0, charging: false,
-    duel: null, passSelectUid: null, revision: 0, fps: 60,
+    duel: null, passSelectUid: null, quickStart: false, revision: 0, fps: 60,
   }
 }
 
@@ -48,6 +49,7 @@ export class Match {
   private manualSwitchTimer = 0
   private oneTwo: { attackerUid: string; teammateUid: string; markerUid: string; startX: number; startY: number; targetX: number; targetY: number; timer: number; phase: 'out' | 'return' } | null = null
   private oneTwoSelectFor: string | null = null
+  private dribbleWins: Record<string, number> = {}
   readonly audio = new AudioSystem()
 
   constructor(private emit: (snapshot: Snapshot) => void) {
@@ -81,9 +83,12 @@ export class Match {
   private definition(player: Player): PlayerDefinition { return getDefinition(player.definitionId) }
 
   private makePlayer(definition: PlayerDefinition, team: Team, index: number, forceKeeper = false): Player {
-    const maxEnergy = Math.round(55 + definition.stats.stamina * .0375)
+    const grownStats = Object.fromEntries(
+      Object.entries(definition.stats).map(([key, value]) => [key, Math.min(STAT_MAX, Math.round(value * (1 + boostPercent(definition.id, key as 'dribble' | 'stamina' | 'speed' | 'power' | 'technique') / 100)))]),
+    ) as unknown as PlayerDefinition['stats']
+    const maxEnergy = Math.round(55 + grownStats.stamina * .0375)
     return {
-      ...definition.stats, uid: `${team}-${definition.id}`, definitionId: definition.id, team,
+      ...grownStats, uid: `${team}-${definition.id}`, definitionId: definition.id, team,
       x: 2.8, y: 1.63 + index * 1.63, vx: 0, vy: 0, facingX: team === 'home' ? 1 : -1, facingY: 0,
       energy: maxEnergy, maxEnergy,
       actionCooldown: 0, tackleCooldown: 0, boostTimer: 0, defenseTimer: 0,
@@ -99,6 +104,7 @@ export class Match {
     const away = awayOutfield.map((id, index) => this.makePlayer(getDefinition(id), 'away', index))
     away.push(this.makePlayer(getDefinition(keeperId === 'han' ? 'cen' : 'han'), 'away', awayOutfield.length, true))
     this.state.players = [...home, ...away]
+    this.state.quickStart = false
     this.state.homeScore = 0; this.state.awayScore = 0; this.state.timeLeft = MATCH_DURATION
     this.state.winner = null; this.state.logs = []; this.state.phase = 'playing'; this.state.locked = false
     this.state.goalTimer = 0; this.state.shotCharge = 0; this.state.charging = false; this.state.duel = null
@@ -106,6 +112,7 @@ export class Match {
     this.input = { ...emptyInput }
     this.lastPasserId = null; this.duelCooldown = 0; this.shotDuelOpen = false; this.manualSwitchTimer = 0
     this.oneTwo = null; this.oneTwoSelectFor = null
+    this.dribbleWins = {}
     this.resetPositions('home')
     this.log('动态实时比赛开始！WASD 移动，F 传球、R 蓄力射门。', 'good')
     this.audio.sfx('ui')
@@ -160,7 +167,7 @@ export class Match {
 
   private keeperQuality(team: Team): number {
     const keeper = this.keeperOf(team)
-    const base = keeper ? keeper.defense * .0542 + keeper.steal * .0292 : 70
+    const base = (keeper ? keeper.defense * .0542 + keeper.steal * .0292 : 70) + (keeper?.definitionId === 'han' && hasPassive2('han') ? 6 : 0)
     return keeper && keeper.defenseTimer > 0 ? base + 22 : base
   }
 
@@ -321,7 +328,7 @@ export class Match {
   getShotChance(player: Player, bonus = 0) {
     const dist = player.team === 'home' ? FIELD.width - player.x : player.x
     const marker = this.state.players.filter((p) => p.team !== player.team).reduce((best, p) => Math.min(best, distance(p, player)), 99)
-    const passive = (player.definitionId === 'lin' ? 10 : 0) + (player.definitionId === 'wangrz' ? 8 : 0)
+    const passive = (player.definitionId === 'lin' ? 10 : 0) + (player.definitionId === 'wangrz' ? 8 : 0) + (player.definitionId === 'wangs' && hasPassive2('wangs') ? 8 : 0) + (player.definitionId === 'wangrz' && hasPassive2('wangrz') ? 8 : 0)
     return Math.round(clamp(40 + player.shoot * .046 - dist * 4 - 18 - (marker < .9 ? 10 : 0) + passive + bonus, 10, 95))
   }
 
@@ -381,7 +388,7 @@ export class Match {
     }
     const bonus = (skill?.power ?? 0) + (player.defenseTimer > 0 ? 25 : 0)
     const resistance = owner.boostTimer > 0 ? 25 : 0
-    const chance = Math.round(clamp(40 + (player.steal - owner.dribble - owner.defense * .021) * .0567 + (bonus - resistance) * .68, 12, 94))
+    const chance = Math.round(clamp(40 + (player.steal - owner.dribble - owner.defense * .021) * .0567 + (bonus - resistance) * .68 + (player.definitionId === 'chenmh' && hasPassive2('chenmh') ? 5 : 0) - (owner.definitionId === 'yuanym' && hasPassive2('yuanym') ? 5 : 0), 12, 94))
     const success = this.random() * 100 < chance
     player.tackleCooldown = automatic ? .85 : .65
     player.actionCooldown = .25
@@ -392,7 +399,8 @@ export class Match {
       this.log(this.state.message, player.team === 'home' ? 'good' : 'bad')
       this.audio.sfx('hit')
     } else {
-      if (owner.definitionId === 'xing' || owner.definitionId === 'chensc') owner.energy = Math.min(owner.maxEnergy, owner.energy + 12)
+      if (owner.definitionId === 'xing') owner.energy = Math.min(owner.maxEnergy, owner.energy + 12)
+      else if (owner.definitionId === 'chensc') owner.energy = Math.min(owner.maxEnergy, owner.energy + (hasPassive2('chensc') ? 18 : 12))
       this.state.message = `${this.definition(owner).name} 摆脱抢断`
       this.audio.sfx('move')
     }
@@ -501,7 +509,8 @@ export class Match {
     let speed = 1.9 + player.speed * .00067 + player.dribble * .00017
     if (sprinting) speed *= 1.48
     if (player.boostTimer > 0) speed *= 1.75
-    if (sprinting) player.energy = Math.max(0, player.energy - (player.definitionId === 'su' || player.definitionId === 'chensc' ? 8 : 13) * dt)
+    const sprintCost = player.definitionId === 'su' ? 8 : player.definitionId === 'chensc' ? (hasPassive2('chensc') ? 5 : 8) : 13
+    if (sprinting) player.energy = Math.max(0, player.energy - sprintCost * dt)
     const blend = Math.min(1, dt * 12)
     player.vx += (dx * speed - player.vx) * blend
     player.vy += (dy * speed - player.vy) * blend
@@ -629,7 +638,7 @@ export class Match {
       const userPlayer = userAttacks ? attacker : defender
       const seeCategory = this.random() < .5
       /* 徐宗煒被动「五黑洞察」：看破小项概率翻倍 */
-      const seeMoveRate = userPlayer?.definitionId === 'xuzw' ? .5 : .25
+      const seeMoveRate = userPlayer?.definitionId === 'xuzw' ? (hasPassive2('xuzw') ? .75 : .5) : .25
       const seeMove = seeCategory && this.random() < seeMoveRate
       const aiSeeCategory = this.random() < .5
       const aiSeeMove = aiSeeCategory && this.random() < .25
@@ -838,7 +847,7 @@ export class Match {
   }
 
   /* 徐翊峰被动「五星锋芒」：临场决断基础成功率 +5 */
-  private star5Bonus(player: Player) { return player.definitionId === 'xuyf' ? 5 : 0 }
+  private star5Bonus(player: Player) { return player.definitionId === 'xuyf' ? (hasPassive2('xuyf') ? 10 : 5) : 0 }
 
   private movePower(player: Player, category: 'dribble' | 'shoot' | 'pass' | 'contest' | 'blockpass', element: MoveElement): number {
     const p = player.power, t = player.technique, s = player.speed
@@ -874,7 +883,7 @@ export class Match {
       'block-power': '封堵（力）', 'block-skill': '卡位（技）', 'block-speed': '中断（速）',
       'dribble-lob': '挑球（技）', 'dribble-split': '人球分过（速）', 'dribble-cut': '内扣（力）',
       'pass-lob': '高传（力）', 'pass-ground': '贴地（速）', 'pass-through': '穿球（技）',
-      'shot-power': '重射（力）', 'shot-drop': '急坠球（技）', 'shot-quick': '急速球（速）',
+      'shot-power': '重射（力）', 'shot-drop': '急坠球（技）', 'shot-quick': '急速球（速）', 'pass-auto': '直塞（技）',
     }
     return labels[move] ?? '专技'
   }
@@ -903,8 +912,9 @@ export class Match {
       const atkElem = this.userMoveElement(move, attacker)
       const atkPow = this.movePower(attacker, 'dribble', atkElem)
       const defPow = this.movePower(defender, this.moveCategoryOf(ai.move) === 'blockpass' ? 'blockpass' : 'contest', this.moveElement(ai.move))
-      const chance = Math.round(clamp(58 + (atkPow - defPow) * .05 + counter + branchMod + this.star5Bonus(attacker), 10, 95))
+      const chance = Math.round(clamp(58 + (atkPow - defPow) * .05 + counter + branchMod + this.star5Bonus(attacker) + (attacker.definitionId === 'liyc' && hasPassive2('liyc') ? 5 : 0), 10, 95))
       if (this.random() * 100 < chance) {
+        this.dribbleWins[attacker.definitionId] = (this.dribbleWins[attacker.definitionId] ?? 0) + 1
         attacker.boostTimer = move === 'dribble-split' ? 1.55 : 1
         attacker.actionCooldown = .1
         const bx = defender.x - attacker.x, by = defender.y - attacker.y
@@ -942,6 +952,7 @@ export class Match {
       if (move === 'pass-lob') { if (ai.move === 'block-power') intercept = 0; label = '高传' }
       if (move === 'pass-ground') { intercept *= .5; label = '贴地' }
       if (move === 'pass-through') { intercept -= 8; label = '穿球' }
+      if (move === 'pass-auto') { intercept -= 10; label = '直塞' }
       let specialName = ''
       if (move === 'pass-special') {
         const special = this.useSpecialist(attacker, 'pass')
@@ -995,13 +1006,14 @@ export class Match {
       const defElem = this.userMoveElement(move, defender)
       const atkPow = this.movePower(attacker, 'dribble', atkElem)
       const defPow = this.movePower(defender, this.moveCategoryOf(move) === 'blockpass' ? 'blockpass' : 'contest', defElem)
-      const chance = Math.round(clamp(55 + (defPow - atkPow) * .05 + counter + branchMod + this.star5Bonus(defender), 8, 95))
+      const chance = Math.round(clamp(55 + (defPow - atkPow) * .05 + counter + branchMod + this.star5Bonus(defender) - (defender.definitionId === 'martin' && hasPassive2('martin') ? 5 : 0), 8, 95))
       if (this.random() * 100 < chance) {
         this.setBallOwner(defender)
         this.state.message = `${defenseName} ${specialName || label}断下 ${attackName} · ${chance}%${this.counterText(counter)}`
         this.log(this.state.message, 'good')
         this.audio.sfx('hit')
       } else {
+        this.dribbleWins[attacker.definitionId] = (this.dribbleWins[attacker.definitionId] ?? 0) + 1
         const bx = defender.x - attacker.x, by = defender.y - attacker.y
         const bl = Math.hypot(bx, by) || 1
         attacker.x = clamp(defender.x + bx / bl * .62, .49, 13.51)
@@ -1088,6 +1100,7 @@ export class Match {
           this.log(this.state.message, 'good')
           this.audio.sfx('hit')
         } else {
+          this.dribbleWins[attacker.definitionId] = (this.dribbleWins[attacker.definitionId] ?? 0) + 1
           const bx = defender.x - attacker.x, by = defender.y - attacker.y
           const bl = Math.hypot(bx, by) || 1
           attacker.x = clamp(defender.x + bx / bl * .62, .49, 13.51)
@@ -1141,6 +1154,14 @@ export class Match {
           this.state.message = `门将稳稳接住射门 · ${chance}%`
           this.log(this.state.message, 'good')
           this.audio.sfx('pickup')
+        } else if (keeper?.definitionId === 'cen' && hasPassive2('cen') && this.random() < .4) {
+          /* 岑寂第二被动「永不脱手」：脱手瞬间仍将球挡出 */
+          this.state.ball.vx = Math.abs(this.state.ball.vx) * .42
+          this.state.ball.vy += (this.random() - .5) * 2.3
+          this.state.ball.shotBy = null; this.state.ball.pickupDelay = .2
+          this.state.message = '岑寂 · 永不脱手！脱手瞬间仍将球挡出'
+          this.log(this.state.message, 'good')
+          this.audio.sfx('hit')
         } else {
           this.state.message = `接球脱手 · ${100 - chance}%`
           this.log(this.state.message, 'bad')
@@ -1212,6 +1233,13 @@ export class Match {
             this.log(this.state.message, defendingTeam === 'home' ? 'good' : 'bad')
             this.audio.sfx('hit')
           }
+        } else if (keeper?.definitionId === 'cen' && hasPassive2('cen') && this.random() < .4) {
+          ball.vx = (towardHomeGoal ? 1 : -1) * Math.abs(ball.vx) * .42
+          ball.vy += (this.random() - .5) * 2.3
+          ball.shotBy = null; ball.pickupDelay = .2
+          this.state.message = '岑寂 · 永不脱手！脱手瞬间仍将球挡出'
+          this.log(this.state.message, defendingTeam === 'home' ? 'good' : 'bad')
+          this.audio.sfx('hit')
         } else {
           this.state.message = `门将扑救慢了半拍 · ${100 - chance}%`
           this.log(this.state.message, defendingTeam === 'home' ? 'bad' : 'good')
@@ -1251,7 +1279,13 @@ export class Match {
   private finishMatch() {
     this.state.phase = 'gameover'; this.state.locked = true; this.state.duel = null
     this.state.winner = this.state.homeScore === this.state.awayScore ? 'draw' : this.state.homeScore > this.state.awayScore ? 'home' : 'away'
-    this.state.message = this.state.winner === 'home' ? '胜利！你掌控了这片球场。' : this.state.winner === 'away' ? '比赛结束，调整战术再战。' : '势均力敌，本场战平。'
+    /* 经验结算：胜负 + 进球 + 成功过人，出场球员每人一份 */
+    const resultXp = this.state.winner === 'home' ? 50 : this.state.winner === 'draw' ? 20 : 10
+    const dribbles = Object.values(this.dribbleWins).reduce((sum, count) => sum + count, 0)
+    const pool = resultXp + this.state.homeScore * 15 + dribbles * 5
+    this.state.players.filter((p) => p.team === 'home').forEach((p) => addXp(p.definitionId, pool))
+    this.state.message = (this.state.winner === 'home' ? '胜利！你掌控了这片球场。' : this.state.winner === 'away' ? '比赛结束，调整战术再战。' : '势均力敌，本场战平。')
+      + ` · 全队每人 +${pool} 经验（胜负 ${resultXp} + 进球 ${this.state.homeScore * 15} + 过人 ${dribbles * 5}）`
     this.log(this.state.message, this.state.winner === 'home' ? 'good' : 'neutral')
     if (this.state.winner === 'home') {
       storage.set('wins', storage.get<number>('wins', 0) + 1); this.audio.sfx('win')
@@ -1271,7 +1305,7 @@ export class Match {
         this.resetPositions(conceded); this.state.locked = false
       }
     } else {
-      this.state.timeLeft = Math.max(0, this.state.timeLeft - dt)
+      this.state.timeLeft = Math.max(0, this.state.timeLeft - dt * 30)
       if (this.state.timeLeft <= 0) { this.finishMatch(); return }
       this.updateAutoSelect()
       if (this.manualSwitchTimer > 0) this.manualSwitchTimer = Math.max(0, this.manualSwitchTimer - dt)
@@ -1296,6 +1330,20 @@ export class Match {
 
   dispatch(command: GameCommand) {
     if (command.type === 'mute') { this.state.muted = this.audio.toggleMute(); this.changed(); return }
+    if (command.type === 'growStat') {
+      if (this.state.phase !== 'roster') return
+      const okBuy = buyBoost(command.id, command.stat)
+      this.state.message = okBuy ? `${getDefinition(command.id).name} · ${command.stat} 成长 +1%（上限 +15%）` : '经验不足，或该属性已达到 +15% 成长上限'
+      this.audio.sfx('ui'); this.changed(); return
+    }
+    if (command.type === 'unlockPassive2') {
+      if (this.state.phase !== 'roster') return
+      const definition = getDefinition(command.id)
+      if (!definition.passive2) return
+      const okBuy = buyPassive2(command.id)
+      this.state.message = okBuy ? `${definition.name} 解锁第二被动「${definition.passive2.name}」！` : `解锁失败：需要 ${PASSIVE2_COST} 经验，且每名球员只能解锁一次`
+      this.audio.sfx('ui'); this.changed(); return
+    }
     if (command.type === 'toggleRoster' && this.state.phase === 'roster') {
       if (command.slot === 'keeper') {
         /* 徐翊峰只能出场一个位置：已入选场上则不能兼任门将 */
@@ -1315,7 +1363,17 @@ export class Match {
         else this.state.message = '最多选择 4 名场上球员，点击已选球员可替换。'
       }
       storage.set('selectedSquad', { outfield: this.state.selectedOutfield, keeper: this.state.selectedKeeper })
-      this.audio.sfx('ui'); this.changed(); return
+      this.audio.sfx('ui'); this.changed()
+      /* 开球流程：阵容齐了立刻开局 */
+      if (this.state.quickStart && this.state.selectedOutfield.length === 4 && this.state.selectedKeeper) {
+        this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper)
+      }
+      return
+    }
+    if (command.type === 'kickoff') {
+      this.state.phase = 'roster'; this.state.quickStart = true; this.state.locked = false; this.state.duel = null
+      this.state.message = '开球 · 选好 4 名场上球员与 1 名门将后立即开局'
+      this.input = { ...emptyInput }; this.changed(); return
     }
     if (command.type === 'start') {
       if (this.state.selectedOutfield.length === 4 && this.state.selectedKeeper) this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper)
@@ -1330,7 +1388,7 @@ export class Match {
     }
     if (command.type === 'resume' && this.state.phase === 'paused') { this.state.phase = 'playing'; this.changed(); return }
     if (command.type === 'restart' && this.state.phase !== 'menu') { this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper); return }
-    if (command.type === 'roster') { this.state.phase = 'roster'; this.state.locked = false; this.state.duel = null; this.input = { ...emptyInput }; this.changed(); return }
+    if (command.type === 'roster') { this.state.phase = 'roster'; this.state.quickStart = false; this.state.locked = false; this.state.duel = null; this.input = { ...emptyInput }; this.changed(); return }
     if (command.type === 'switch') { this.switchPlayer(); return }
     if (command.type === 'menu') {
       this.state.phase = 'menu'; this.state.locked = false; this.state.duel = null; this.state.passSelectUid = null

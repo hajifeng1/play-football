@@ -7,7 +7,7 @@ export type DuelMove =
   | 'tackle-power' | 'tackle-skill' | 'tackle-speed' | 'tackle-special'
   | 'block-power' | 'block-skill' | 'block-speed'
   | 'dribble-lob' | 'dribble-split' | 'dribble-cut' | 'dribble-special'
-  | 'pass-lob' | 'pass-ground' | 'pass-through' | 'pass-special' | 'pass-onetwo'
+  | 'pass-lob' | 'pass-ground' | 'pass-through' | 'pass-special' | 'pass-onetwo' | 'pass-auto'
   | 'shot-power' | 'shot-drop' | 'shot-quick' | 'shot-special'
 
 export interface Stats {
@@ -43,6 +43,8 @@ export interface PlayerDefinition {
   stats: Stats
   skills: [Skill, Skill]
   passive: { name: string; description: string }
+  /** 用经验解锁的第二被动 */
+  passive2?: { name: string; description: string }
   /** 兼任门将时额外拥有的被动 */
   keeperPassive?: { name: string; description: string }
   keeper?: boolean
@@ -136,6 +138,8 @@ export interface MatchState {
   charging: boolean
   duel: DuelState | null
   passSelectUid: string | null
+  /** 开球流程：阵容选满后自动开局 */
+  quickStart?: boolean
 }
 
 export interface Snapshot extends MatchState {
@@ -146,6 +150,7 @@ export interface Snapshot extends MatchState {
 export type GameCommand =
   | { type: 'toggleRoster'; id: string; slot: 'outfield' | 'keeper' }
   | { type: 'start'; roster?: string[] }
+  | { type: 'kickoff' }
   | { type: 'input'; action: InputAction; down: boolean }
   | { type: 'switch' }
   | { type: 'pause' }
@@ -156,4 +161,6 @@ export type GameCommand =
   | { type: 'duel'; choice: DuelChoice }
   | { type: 'duelCategory'; category: AttackCategory | DefenseCategory }
   | { type: 'duelMove'; move: DuelMove }
+  | { type: 'growStat'; id: string; stat: 'dribble' | 'stamina' | 'speed' | 'power' | 'technique' }
+  | { type: 'unlockPassive2'; id: string }
   | { type: 'mute' }
