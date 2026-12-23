@@ -49,7 +49,7 @@ export function startGame(canvas: HTMLCanvasElement, emit: (snapshot: Snapshot) 
     if (event.code === 'Tab') { event.preventDefault(); send({ type: 'switch' }) }
     else if (event.code === 'Space') {
       event.preventDefault()
-      if (match.state.phase === 'menu') send({ type: 'roster' })
+      if (match.state.phase === 'menu') send({ type: 'kickoff' })
       else if (match.state.phase === 'roster') send({ type: 'start' })
       else if (match.state.phase === 'paused') send({ type: 'resume' })
       else if (match.state.phase === 'gameover') send({ type: 'restart' })

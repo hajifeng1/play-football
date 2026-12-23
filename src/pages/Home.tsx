@@ -109,16 +109,17 @@ function GrowthPanel({ player, growth, command }: { player: ReturnType<typeof ge
         <span style={{ width: `${Math.min(100, entry.xp / Math.max(1, maxed ? stCost : lvCost) * 100)}%` }} />
       </div>
       <div className="growth-head"><Zap size={12} /> 经验 <b>{entry.xp}</b><small>赛后按胜负 · 进球 · 过人结算</small></div>
+      <div className="growth-head"><Sparkles size={12} /> 碎片 <b>{entry.shards}</b><small>赛后按胜负结算 · 用于突破</small></div>
       <div className="growth-stats">
         <button className={maxed ? '' : 'grown'} disabled={maxed || entry.xp < lvCost}
-          title={`升到 ${entry.level + 1} 级，全五维 +${LEVEL_GROWTH}%（消耗 ${lvCost} 经验）`}
+          title={maxed ? `已达 ${entry.star} 星瓶颈，需要突破` : `升到 ${entry.level + 1} 级，全五维 +${LEVEL_GROWTH}%（消耗 ${lvCost} 经验）`}
           onClick={() => command({ type: 'levelUp', id: player.id })}>
-          升级 <b>{maxed ? '满级' : `Lv.${entry.level + 1} · ${lvCost} 经验`}</b>
+          {maxed ? '已达瓶颈' : '升级'} <b>{maxed ? `需突破至 ${entry.star + 1} 星` : `Lv.${entry.level + 1} · ${lvCost} 经验`}</b>
         </button>
-        <button className={entry.star >= MAX_STAR ? '' : 'grown'} disabled={entry.star >= MAX_STAR || !maxed || entry.xp < stCost}
-          title={entry.star >= MAX_STAR ? '已满星' : maxed ? `升到 ${entry.star + 1} 星：等级上限 +10，全属性 +${STAR_GROWTH}%（消耗 ${stCost} 经验）` : `需先升到 ${cap} 级满级`}
+        <button className={entry.star >= MAX_STAR ? '' : 'grown'} disabled={entry.star >= MAX_STAR || !maxed || entry.shards < stCost}
+          title={entry.star >= MAX_STAR ? '已满星' : maxed ? `突破到 ${entry.star + 1} 星：等级上限 +10，全属性 +${STAR_GROWTH}%（消耗 ${stCost} 碎片）` : `需先升到 ${cap} 级瓶颈`}
           onClick={() => command({ type: 'starUp', id: player.id })}>
-          {entry.star >= MAX_STAR ? '已满星' : `升星 ★${entry.star + 1}`} <b>{entry.star >= MAX_STAR ? 'MAX' : maxed ? `${stCost} 经验` : `需 Lv.${cap}`}</b>
+          {entry.star >= MAX_STAR ? '已满星' : `突破 ★${entry.star + 1}`} <b>{entry.star >= MAX_STAR ? 'MAX' : maxed ? `${stCost} 碎片` : `需 Lv.${cap}`}</b>
         </button>
       </div>
       {player.passive2 && (
@@ -143,17 +144,21 @@ export default function Home() {
   const [authEmail, setAuthEmail] = useState('')
   const [authPassword, setAuthPassword] = useState('')
   const [authMessage, setAuthMessage] = useState('')
+  /* 登录闸：先登录/游客进入，再进主页 */
+  const [gate, setGate] = useState<'loading' | 'auth' | 'app'>('loading')
 
   useEffect(() => {
     /* 启动：恢复登录会话 + 从 Supabase 拉取该账号的成长存档 */
     getSessionUser().then((sessionUser) => {
       setUser(sessionUser)
       setGrowthUser(sessionUser?.uid ?? null)
+      setGate(sessionUser ? 'app' : 'auth')
       pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
     })
     return onAuthChange((sessionUser) => {
       setUser(sessionUser)
       setGrowthUser(sessionUser?.uid ?? null)
+      setGate(sessionUser ? 'app' : 'auth')
       pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
     })
   }, [])
@@ -170,12 +175,13 @@ export default function Home() {
     setAuthPassword('')
   }
   const runSignOut = async () => { await signOut(); setUser(null); setGrowthUser(null); setAuthMessage('已退出登录') }
+  const enterGuest = () => { setGrowthUser(null); setGate('app') }
 
   useEffect(() => {
-    if (!canvasRef.current) return
+    if (gate !== 'app' || !canvasRef.current) return
     sessionRef.current = startGame(canvasRef.current, setSnapshot)
     return () => { stopGame(); sessionRef.current = null }
-  }, [])
+  }, [gate])
 
   const command = useCallback((value: GameCommand) => sessionRef.current?.match.dispatch(value), [])
   const input = (action: InputAction, down: boolean) => command({ type: 'input', action, down })
@@ -191,6 +197,8 @@ export default function Home() {
   const finishGame = () => setWins(storage.get<number>('wins', 0))
   const options = duelOptions(snapshot)
   const growth = useMemo(() => loadGrowth(), [snapshot.revision])
+  const [detailId, setDetailId] = useState<string | null>(null)
+  const detailPlayer = detailId ? getDefinition(detailId) : null
 
   /* —— 虚拟摇杆：左下角，八向输入 —— */
   const joystickRef = useRef<HTMLDivElement>(null)
@@ -221,6 +229,41 @@ export default function Home() {
     if (joystickKnobRef.current) joystickKnobRef.current.style.transform = 'translate(0px, 0px)'
   }
 
+  if (gate === 'loading') {
+    return (
+      <div className="app is-menu">
+        <div className="noise" />
+        <main className="login-page"><p className="login-loading">正在载入…</p></main>
+      </div>
+    )
+  }
+  if (gate === 'auth') {
+    return (
+      <div className="app is-menu">
+        <div className="noise" />
+        <main className="login-page">
+          <section className="login-hero">
+            <p className="eyebrow"><span /> SEASON 01 · DYNAMIC FOOTBALL</p>
+            <h1>无限突破<em>1</em><br />成长之路</h1>
+            <p className="menu-sub">镜头始终追随足球的 2D 实时足球。登录后成长进度自动同步云端，换设备不丢档。</p>
+          </section>
+          <section className="login-panel">
+            <h3><Users /> 登录 · 云存档</h3>
+            <input className="auth-email" type="email" placeholder="邮箱" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} />
+            <input className="auth-password" type="password" placeholder="密码（至少 6 位）" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)}
+              onKeyDown={(event) => { if (event.key === 'Enter') runAuth('login') }} />
+            <div className="auth-actions">
+              <button className="primary-button" onClick={() => runAuth('login')}>登录</button>
+              <button className="secondary-button" onClick={() => runAuth('register')}>注册</button>
+            </div>
+            {authMessage && <p className="auth-message">{authMessage}</p>}
+            <button className="text-button guest-enter" onClick={enterGuest}>以游客身份进入（仅本机存档）</button>
+          </section>
+        </main>
+      </div>
+    )
+  }
+
   return (
     <div className={`app ${snapshot.phase === 'menu' ? 'is-menu' : snapshot.phase === 'roster' ? 'is-roster' : 'is-match'}`}>
       <div className="noise" />
@@ -238,6 +281,8 @@ export default function Home() {
         )}
         <div className="top-actions">
           {(snapshot.phase === 'roster' || snapshot.phase === 'menu') && <span className="win-record"><Trophy size={14} /> 本地胜场 <b>{wins}</b></span>}
+          {user && <span className="user-chip" title="成长存档同步到此账号">{user.email}</span>}
+          {user && <button className="icon-button" onClick={runSignOut} title="退出登录"><Users /></button>}
           <button className="icon-button" onClick={() => command({ type: 'mute' })} title="静音 (M)">{snapshot.muted ? <VolumeX /> : <Volume2 />}</button>
           {(snapshot.phase === 'playing' || snapshot.phase === 'paused' || snapshot.phase === 'gameover') && !snapshot.duel && <button className="icon-button" onClick={() => command({ type: 'pause' })} title="暂停 (Esc)"><Pause /></button>}
         </div>
@@ -269,29 +314,7 @@ export default function Home() {
               <div><kbd>ESC</kbd><span>暂停</span></div>
               <div><kbd>M</kbd><span>静音</span></div>
             </div>
-            <p className="menu-tip">从主页按 <kbd>Space</kbd> 可直接进入阵容；选好 4 名球员与 1 名门将后，<kbd>Space</kbd> 一键开赛。</p>
-          </section>
-          <section className="menu-panel auth-panel" aria-label="账号与云存档">
-            <h3><Users /> 账号 · 云存档</h3>
-            {user ? (
-              <div className="auth-logged">
-                <p><b>已登录</b><span>{user.email}</span></p>
-                <small>成长存档正同步到此账号，换设备登录即可继续养成。</small>
-                <button className="secondary-button" onClick={runSignOut}>退出登录</button>
-              </div>
-            ) : (
-              <div className="auth-form">
-                <input className="auth-email" type="email" placeholder="邮箱" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} />
-                <input className="auth-password" type="password" placeholder="密码（至少 6 位）" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)}
-                  onKeyDown={(event) => { if (event.key === 'Enter') runAuth('login') }} />
-                <div className="auth-actions">
-                  <button className="primary-button" onClick={() => runAuth('login')}>登录</button>
-                  <button className="secondary-button" onClick={() => runAuth('register')}>注册</button>
-                </div>
-                <small>未登录为游客模式（仅本机存档）；登录后养成进度自动同步云端。</small>
-                {authMessage && <p className="auth-message">{authMessage}</p>}
-              </div>
-            )}
+            <p className="menu-tip">从主页点「开球」进入阵容；选好 4 名球员与 1 名门将后，点击「一键开赛」。</p>
           </section>
         </main>
       )}
@@ -301,7 +324,7 @@ export default function Home() {
           <section className="roster-heading">
             <div><p className="eyebrow"><span /> SEASON 01 · DYNAMIC FOOTBALL</p><h1>先认识你的<br /><em>决胜球员。</em></h1></div>
             <div className="roster-intro">
-              <p>镜头跟随足球持续移动，碰撞瞬间进入临场决断。<br />从 9 名场上球员中挑选 4 人，再任命 1 名门将。</p>
+              <p>{snapshot.quickStart ? <>镜头跟随足球持续移动，碰撞瞬间进入临场决断。<br />从 9 名场上球员中挑选 4 人，再任命 1 名门将。</> : <>点击任意球员卡片，进入专属界面查看属性、技能与养成。<br />想踢比赛？回主页点「开球」选好阵容即可开赛。</>}</p>
               <div className="rule-chips"><span><Timer />90 分钟</span><span><Users />4 对 4 + 门将</span><span><Zap />动态视角</span></div>
             </div>
           </section>
@@ -311,7 +334,11 @@ export default function Home() {
               const order = snapshot.selectedOutfield.indexOf(player.id)
               return (
                 <article key={player.id} className={`player-card ${picked ? 'picked' : ''}`}>
-                  <button className="card-select" disabled={snapshot.selectedKeeper === player.id} title={snapshot.selectedKeeper === player.id ? '该球员已出任门将，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'outfield' })}>{picked ? <><Check />首发 {order + 1}</> : snapshot.selectedKeeper === player.id ? <><span />门将任命中</> : <><span />加入阵容</>}</button>
+                  {snapshot.quickStart ? (
+                    <button className="card-select" disabled={snapshot.selectedKeeper === player.id} title={snapshot.selectedKeeper === player.id ? '该球员已出任门将，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'outfield' })}>{picked ? <><Check />首发 {order + 1}</> : snapshot.selectedKeeper === player.id ? <><span />门将任命中</> : <><span />加入阵容</>}</button>
+                  ) : (
+                    <button className="card-select detail" onClick={() => setDetailId(player.id)}><span /><Eye />查看详情</button>
+                  )}
                   <div className="card-visual">
                     <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
                     <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
@@ -335,19 +362,22 @@ export default function Home() {
                     </div>)}
                   </div>
                   <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
-                  <GrowthPanel player={player} growth={growth} command={command} />
                 </article>
               )
             })}
           </section>
           <section className="keeper-section" aria-label="门将选择">
-            <h3 className="keeper-title"><Shirt /> 任命门将 · 三选一</h3>
+            <h3 className="keeper-title"><Shirt /> {snapshot.quickStart ? '任命门将 · 三选一' : '门将图鉴'}</h3>
             <div className="keeper-grid">
               {KEEPER_PLAYERS.map((player) => {
                 const picked = snapshot.selectedKeeper === player.id
                 return (
                   <article key={player.id} className={`player-card keeper-card ${picked ? 'picked' : ''}`}>
-                    <button className="card-select" disabled={snapshot.selectedOutfield.includes(player.id)} title={snapshot.selectedOutfield.includes(player.id) ? '该球员已在场上阵容中，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'keeper' })}>{picked ? <><Check />首发门将</> : snapshot.selectedOutfield.includes(player.id) ? <><span />场上出场中</> : <><span />任命门将</>}</button>
+                    {snapshot.quickStart ? (
+                      <button className="card-select" disabled={snapshot.selectedOutfield.includes(player.id)} title={snapshot.selectedOutfield.includes(player.id) ? '该球员已在场上阵容中，同一场只能出场一个位置' : undefined} onClick={() => command({ type: 'toggleRoster', id: player.id, slot: 'keeper' })}>{picked ? <><Check />首发门将</> : snapshot.selectedOutfield.includes(player.id) ? <><span />场上出场中</> : <><span />任命门将</>}</button>
+                    ) : (
+                      <button className="card-select detail" onClick={() => setDetailId(player.id)}><span /><Eye />查看详情</button>
+                    )}
                     <div className="card-visual">
                       <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
                       <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
@@ -370,13 +400,13 @@ export default function Home() {
                     </div>
                     <div className="passive"><Sparkles /><div><b>被动 · {player.passive.name}</b><p>{player.passive.description}</p></div></div>
                     {player.keeperPassive && <div className="passive keeper-passive"><Sparkles /><div><b>门将被动 · {player.keeperPassive.name}</b><p>{player.keeperPassive.description}</p></div></div>}
-                    <GrowthPanel player={player} growth={growth} command={command} />
                   </article>
                 )
               })}
             </div>
           </section>
           <div className="selection-spacer" />
+          {snapshot.quickStart && (
           <section className="start-dock">
             <div className="selected-faces">
               {snapshot.selectedOutfield.map((id, index) => <div key={id}><span>0{index + 1}</span><strong className="jersey-mini">#{getDefinition(id).number}</strong><b>{getDefinition(id).name}</b></div>)}
@@ -384,10 +414,15 @@ export default function Home() {
               <div><span>GK</span><strong className="jersey-mini">#{getDefinition(snapshot.selectedKeeper).number}</strong><b>{getDefinition(snapshot.selectedKeeper).name}</b></div>
             </div>
             <div className="start-copy"><span>DYNAMIC REAL-TIME MATCH</span><b>首发阵容 {snapshot.selectedOutfield.length} / 4 · 门将 1 / 1</b><small>{snapshot.message}</small></div>
-            {snapshot.quickStart
-              ? <button className="primary-button" disabled>{snapshot.selectedOutfield.length === 4 ? '阵容已定 · 正在开局…' : '开球 · 选满自动开局'} <ArrowRight /></button>
-              : <button className="primary-button" disabled={snapshot.selectedOutfield.length !== 4 || !snapshot.selectedKeeper} onClick={() => command({ type: 'start' })}>一键开赛 <ArrowRight /></button>}
+            <button className="primary-button" disabled={snapshot.selectedOutfield.length !== 4 || !snapshot.selectedKeeper} onClick={() => command({ type: 'start' })}>一键开赛 <ArrowRight /></button>
           </section>
+          )}
+          {!snapshot.quickStart && (
+          <section className="start-dock hint-dock">
+            <div className="start-copy"><span>PLAYER COLLECTION</span><b>球员图鉴 · 点击卡片进入专属养成界面</b><small>比赛入口：主页 → 开球</small></div>
+            <button className="secondary-button" onClick={() => command({ type: 'menu' })}>返回主页</button>
+          </section>
+          )}
         </main>
       )}
 
@@ -455,9 +490,43 @@ export default function Home() {
         <p className="eyebrow">FULL TIME · 比赛结束</p><h2>{snapshot.winner === 'home' ? '绿茵主宰' : snapshot.winner === 'draw' ? '难分高下' : '虽败犹荣'}</h2>
         <div className="final-score"><span>你的球队</span><b>{snapshot.homeScore}<i>:</i>{snapshot.awayScore}</b><span>赤潮竞技</span></div><p>{snapshot.message}</p>
         <button className="primary-button" onClick={() => { command({ type: 'restart' }); finishGame() }}><RotateCcw />再战一场</button>
-        <button className="secondary-button" onClick={() => { command({ type: 'roster' }); finishGame() }}><Users />调整阵容</button>
+        <button className="secondary-button" onClick={() => { command({ type: 'kickoff' }); finishGame() }}><Users />调整阵容</button>
         <button className="text-button" onClick={() => { command({ type: 'menu' }); finishGame() }}>返回主页</button>
       </section></div>}
+
+      {detailPlayer && (
+        <div className="modal-backdrop" onClick={() => setDetailId(null)}>
+          <section className="game-modal player-detail" onClick={(event) => event.stopPropagation()}>
+            <div className="detail-head">
+              <div>
+                <p className="eyebrow"><span /> PLAYER FILE · #{detailPlayer.number}</p>
+                <h2>{detailPlayer.name}</h2>
+                <p className="detail-role">{detailPlayer.role} · {detailPlayer.roleEn}</p>
+              </div>
+              <button className="icon-button" onClick={() => setDetailId(null)} aria-label="关闭">✕</button>
+            </div>
+            <p className="motto">“{detailPlayer.motto}”</p>
+            <div className="stats-list five detail-stats">
+              {([
+                ['shoot', '射门', <Crosshair key="s" />], ['dribble', '盘带', <Wind key="d" />], ['pass', '传球', <Share2 key="p" />],
+                ['defense', '防守', <Shield key="f" />], ['steal', '抢断', <Swords key="t" />], ['stamina', '体能', <BatteryFull key="e" />],
+                ['speed', '速度', <Gauge key="sp" />], ['power', '力量', <Dumbbell key="po" />], ['technique', '技巧', <Brain key="te" />],
+              ] as const).map(([key, label, icon]) => (
+                <div className="stat-row" key={key}><span className="stat-label">{icon}{label}</span><span className="stat-track"><span style={{ width: `${detailPlayer.stats[key] / 12}%` }} /></span><strong>{detailPlayer.stats[key]}</strong></div>
+              ))}
+            </div>
+            <div className="skill-list">
+              {detailPlayer.skills.map((skill, index) => <div className="skill-row" key={skill.id}>
+                <span className={`skill-kind ${skill.kind}`}>{kindName[skill.kind]}{skill.element ? `·${{ power: '力', skill: '技', speed: '速' }[skill.element]}` : ''}</span>
+                <div><b>{skill.name}<i>{index === 0 ? 'Q' : 'E'} · <Zap />{skill.cost * 10}</i></b><p>{skill.description}</p></div>
+              </div>)}
+            </div>
+            <div className="passive"><Sparkles /><div><b>被动 · {detailPlayer.passive.name}</b><p>{detailPlayer.passive.description}</p></div></div>
+            {detailPlayer.keeperPassive && <div className="passive keeper-passive"><Sparkles /><div><b>门将被动 · {detailPlayer.keeperPassive.name}</b><p>{detailPlayer.keeperPassive.description}</p></div></div>}
+            <GrowthPanel player={detailPlayer} growth={growth} command={command} />
+          </section>
+        </div>
+      )}
     </div>
   )
 }

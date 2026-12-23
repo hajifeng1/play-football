@@ -139,3 +139,29 @@ svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .auth-logged p { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .auth-logged p b { color: var(--lime); }
 .auth-logged p span { color: #cfe0d3; word-break: break-all; }
+
+/* —— 登录闸 —— */
+.login-page { min-height: 100vh; display: grid; grid-template-columns: 1.2fr 1fr; gap: 40px; align-items: center; max-width: 1080px; margin: 0 auto; padding: 48px 32px; }
+.login-loading { color: var(--lime); font-size: 14px; grid-column: 1 / -1; text-align: center; }
+.login-hero h1 { font-size: clamp(40px, 6vw, 72px); line-height: 1.02; letter-spacing: -1px; }
+.login-hero h1 em { color: var(--lime); font-style: normal; }
+.login-hero .menu-sub { margin-top: 18px; }
+.login-panel { display: grid; gap: 10px; padding: 28px; border: 1px solid var(--line); border-radius: 12px; background: #0d1f14cc; backdrop-filter: blur(6px); }
+.login-panel h3 { display: flex; align-items: center; gap: 8px; color: var(--lime); font-size: 14px; margin-bottom: 4px; }
+.login-panel input { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 6px; background: #0b1a12; color: #e7f3e9; font-size: 13px; outline: none; }
+.login-panel input:focus { border-color: var(--lime); }
+.guest-enter { margin-top: 2px; font-size: 11px; color: #7d9184; }
+.guest-enter:hover { color: var(--lime); }
+.user-chip { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #cfe0d3; font-size: 11px; padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; }
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: 1fr; gap: 24px; padding: 32px 20px; }
+}
+/* —— 球员详情界面 —— */
+.picked .card-select.detail, .card-select.detail { background: #122419; color: #cfe0d3; font-weight: 600; }
+.card-select.detail > span { display: none; }
+.player-detail { width: min(680px, 94vw); max-height: 88vh; overflow-y: auto; text-align: left; }
+.detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.detail-head h2 { font-size: 34px; letter-spacing: -1px; }
+.detail-role { color: #91a398; font-size: 12px; margin-top: 4px; }
+.detail-stats { margin: 14px 0; }
+.hint-dock { justify-content: space-between; }

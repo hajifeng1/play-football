@@ -15,6 +15,7 @@ export interface GrowthEntry {
   xp: number
   level: number
   star: number
+  shards: number
   passive2: boolean
 }
 
@@ -28,9 +29,9 @@ export function levelCost(level: number): number {
   return 15 + level * 5
 }
 
-/** 升星所需经验（需先升满当前星级等级） */
+/** 突破（升星）所需碎片（需先升满当前星级等级） */
 export function starCost(star: number): number {
-  return 80 * star
+  return 8 * star
 }
 
 const KEY = 'playerGrowth'
@@ -82,6 +83,7 @@ export function loadGrowth(): Record<string, GrowthEntry> {
     }
     if (typeof entry.star !== 'number' || entry.star < 1) entry.star = 1
     if (typeof entry.level !== 'number') entry.level = 0
+    if (typeof entry.shards !== 'number') entry.shards = 0
     entry.level = Math.min(entry.level, levelCap(entry.star))
   }
   return raw as Record<string, GrowthEntry>
@@ -93,7 +95,7 @@ export function saveGrowth(growth: Record<string, GrowthEntry>) {
 }
 
 export function entryOf(growth: Record<string, GrowthEntry>, id: string): GrowthEntry {
-  return growth[id] ?? { xp: 0, level: 0, star: 1, passive2: false }
+  return growth[id] ?? { xp: 0, level: 0, star: 1, shards: 0, passive2: false }
 }
 
 export function addXp(id: string, amount: number) {
@@ -118,18 +120,27 @@ export function levelUp(id: string): boolean {
   return true
 }
 
-/** 升星：需升满当前星级等级，消耗大量经验，返回是否成功 */
+/** 突破升星：需升满当前星级等级，消耗球员碎片，返回是否成功 */
 export function starUp(id: string): boolean {
   const growth = loadGrowth()
   const entry = entryOf(growth, id)
   if (entry.star >= MAX_STAR || entry.level < levelCap(entry.star)) return false
   const cost = starCost(entry.star)
-  if (entry.xp < cost) return false
-  entry.xp -= cost
+  if (entry.shards < cost) return false
+  entry.shards -= cost
   entry.star += 1
   growth[id] = entry
   saveGrowth(growth)
   return true
+}
+
+/** 发放球员碎片 */
+export function addShards(id: string, amount: number) {
+  const growth = loadGrowth()
+  const entry = entryOf(growth, id)
+  entry.shards += amount
+  growth[id] = entry
+  saveGrowth(growth)
 }
 
 /** 解锁第二被动，返回是否成功（需 3 星 + 经验） */

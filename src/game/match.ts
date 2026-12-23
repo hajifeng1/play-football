@@ -1,6 +1,6 @@
 import { AudioSystem } from './audio'
 import { DEFAULT_KEEPER, DEFAULT_OUTFIELD, FIELD, KEEPER_PLAYERS, MATCH_DURATION, OUTFIELD_PLAYERS, PLAYERS, STAT_MAX, getDefinition } from './data'
-import { addXp, boostPercent, buyPassive2, entryOf, hasPassive2, levelCost, levelUp, levelCap, loadGrowth, starCost, starUp, PASSIVE2_COST, PASSIVE2_STAR } from './growth'
+import { addShards, addXp, boostPercent, buyPassive2, entryOf, hasPassive2, levelCost, levelUp, levelCap, loadGrowth, starCost, starUp, PASSIVE2_COST, PASSIVE2_STAR } from './growth'
 import { storage } from './storage'
 import type { AttackCategory, DefenseCategory, DuelChoice, DuelMove, DuelState, GameCommand, InputAction, MatchState, MoveElement, Player, PlayerDefinition, Skill, Snapshot, Team } from './types'
 
@@ -49,6 +49,7 @@ export class Match {
   private manualSwitchTimer = 0
   private oneTwo: { attackerUid: string; teammateUid: string; markerUid: string; startX: number; startY: number; targetX: number; targetY: number; timer: number; phase: 'out' | 'return' } | null = null
   private oneTwoSelectFor: string | null = null
+  private duelPassPending: { attackerUid: string; defenderUid: string; move: string; intercept: number; label: string; specialName: string; counter: number } | null = null
   private dribbleWins: Record<string, number> = {}
   readonly audio = new AudioSystem()
 
@@ -111,7 +112,7 @@ export class Match {
     this.state.passSelectUid = null; this.passSelectTimer = 0
     this.input = { ...emptyInput }
     this.lastPasserId = null; this.duelCooldown = 0; this.shotDuelOpen = false; this.manualSwitchTimer = 0
-    this.oneTwo = null; this.oneTwoSelectFor = null
+    this.oneTwo = null; this.oneTwoSelectFor = null; this.duelPassPending = null
     this.dribbleWins = {}
     this.resetPositions('home')
     this.log('动态实时比赛开始！WASD 移动，Enter 传球、F 射门。', 'good')
@@ -214,11 +215,11 @@ export class Match {
   }
 
   private passTo(player: Player, target: Player, skill?: Skill) {
-    const lead = skill ? .35 : .18 + player.pass * .000083
+    const lead = skill ? .42 : .24 + player.pass * .00011
     const tx = target.x + target.vx * lead, ty = target.y + target.vy * lead
     const dx = tx - player.x, dy = ty - player.y
     const length = Math.hypot(dx, dy) || 1
-    const speed = skill ? 8.8 : 5.9 + player.pass * .0018
+    const speed = skill ? 9.2 : 6.3 + player.pass * .0022
     this.releaseBall(player, dx / length * speed, dy / length * speed, false)
     player.facingX = dx / length; player.facingY = dy / length
     player.actionCooldown = .2
@@ -276,18 +277,59 @@ export class Match {
     this.changed()
   }
 
+  private beginDuelPassSelect(attacker: Player, pending: { attackerUid: string; defenderUid: string; move: string; intercept: number; label: string; specialName: string; counter: number }) {
+    const target = this.bestPassTarget(attacker)
+    if (!target) {
+      /* 没有可传队友时直接判定被拦截 */
+      const defender = this.state.players.find((p) => p.uid === pending.defenderUid)
+      if (defender) this.setBallOwner(defender)
+      this.state.message = `${this.definition(attacker).name} 的${pending.label}被断下：附近没有接应队友`
+      this.log(this.state.message, 'bad'); this.audio.sfx('hit')
+      return
+    }
+    this.duelPassPending = pending
+    this.state.passSelectUid = target.uid
+    this.passSelectTimer = 4
+    this.state.locked = true
+    this.state.message = `临场决断 · ${pending.label} · 传球目标：${this.definition(target).name} · A/D 或 ←/→ 切换 · Enter 确认`
+    this.audio.sfx('ui')
+    this.changed()
+  }
+
+  private resolveDuelPass(target: Player) {
+    const pending = this.duelPassPending
+    if (!pending) return
+    this.duelPassPending = null
+    const attacker = this.state.players.find((p) => p.uid === pending.attackerUid)
+    const defender = this.state.players.find((p) => p.uid === pending.defenderUid)
+    if (!attacker) return
+    if (this.random() * 100 < pending.intercept && defender) {
+      this.setBallOwner(defender)
+      this.state.message = `${this.definition(defender).name} 拦截了 ${this.definition(attacker).name} 的${pending.label} · ${pending.intercept}%`
+      this.log(this.state.message, 'bad')
+      this.audio.sfx('hit')
+      return
+    }
+    attacker.actionCooldown = 0
+    if (this.passTo(attacker, target)) {
+      this.state.message = `${this.definition(attacker).name} ${pending.specialName || pending.label}找到 ${this.definition(target).name}${this.counterText(pending.counter)}`
+      this.log(this.state.message, 'good')
+      this.audio.sfx('move')
+    }
+  }
+
   private startOneTwo(attacker: Player, teammate: Player) {
     const forward = attacker.team === 'home' ? 1 : -1
     const opponents = this.state.players.filter((p) => p.team !== attacker.team && !p.isKeeper)
     const marker = opponents.reduce((best, p) => distance(p, attacker) < distance(best, attacker) ? p : best, opponents[0])
-    const tx = clamp((marker ? marker.x : attacker.x) + forward * .95, .6, FIELD.width - .6)
+    const tx = clamp((marker ? marker.x : attacker.x) + forward * 1.2, .6, FIELD.width - .6)
     const ty = clamp(marker ? marker.y : attacker.y, .8, FIELD.height - .8)
-    this.oneTwo = { attackerUid: attacker.uid, teammateUid: teammate.uid, markerUid: marker?.uid ?? '', startX: attacker.x, startY: attacker.y, targetX: tx, targetY: ty, timer: 3.4, phase: 'out' }
-    if (marker) { marker.vx += forward * 1.4; marker.actionCooldown = Math.max(marker.actionCooldown, .3) }
+    this.oneTwo = { attackerUid: attacker.uid, teammateUid: teammate.uid, markerUid: marker?.uid ?? '', startX: attacker.x, startY: attacker.y, targetX: tx, targetY: ty, timer: 4.2, phase: 'out' }
+    if (marker) { marker.vx += forward * 2.2; marker.vy += (marker.y - attacker.y) * .6; marker.actionCooldown = Math.max(marker.actionCooldown, .45) }
     this.passTo(attacker, teammate)
     attacker.facingX = forward; attacker.facingY = 0
     attacker.actionCooldown = .2
-    this.manualSwitchTimer = 3.4
+    this.manualSwitchTimer = 4.2
     this.state.message = `${this.definition(attacker).name} 与 ${this.definition(teammate).name} 打出二过一！`
     this.log(this.state.message, 'skill')
   }
@@ -299,10 +341,11 @@ export class Match {
     const attacker = this.state.players.find((p) => p.uid === seq.attackerUid)
     const teammate = this.state.players.find((p) => p.uid === seq.teammateUid)
     if (seq.timer <= 0 || !attacker || !teammate) { this.oneTwo = null; return }
-    if (seq.phase === 'out' && this.state.ball.ownerId === seq.teammateUid && Math.hypot(attacker.x - seq.targetX, attacker.y - seq.targetY) < .55) {
+    if (seq.phase === 'out' && this.state.ball.ownerId === seq.teammateUid && Math.hypot(attacker.x - seq.targetX, attacker.y - seq.targetY) < .8) {
       this.passTo(teammate, attacker)
       seq.phase = 'return'
     } else if (seq.phase === 'return' && this.state.ball.ownerId === seq.attackerUid) {
+      attacker.boostTimer = Math.max(attacker.boostTimer, .8)
       this.state.message = `${this.definition(attacker).name} 二过一后重新拿球！`
       this.log(this.state.message, attacker.team === 'home' ? 'good' : 'bad')
       this.audio.sfx('move')
@@ -311,12 +354,16 @@ export class Match {
   }
 
   private requestPass(player: Player) {
-    if (this.state.ball.ownerId !== player.uid || player.actionCooldown > 0) return
+    if (this.state.ball.ownerId !== player.uid || (player.actionCooldown > 0 && !this.duelPassPending && !this.state.passSelectUid)) return
     const oneTwo = this.oneTwoSelectFor === player.uid
     if (!this.state.passSelectUid) { if (oneTwo) this.beginOneTwoSelect(player); else this.beginPassSelect(player); return }
     const target = this.state.players.find((p) => p.uid === this.state.passSelectUid)
     this.state.passSelectUid = null
     this.state.locked = false
+    if (this.duelPassPending) {
+      if (target) this.resolveDuelPass(target)
+      return
+    }
     this.oneTwoSelectFor = null
     if (target && target.team === player.team) {
       if (oneTwo) this.startOneTwo(player, target)
@@ -959,16 +1006,9 @@ export class Match {
         intercept = special.bonus > 0 ? 0 : intercept; specialName = special.name; label = special.name || '传球'
       }
       intercept = Math.round(clamp(intercept, 0, 85))
-      if (this.random() * 100 < intercept) {
-        this.setBallOwner(defender)
-        this.state.message = `${defenseName} 拦截了 ${attackName} 的${label} · ${intercept}%`
-        this.log(this.state.message, 'bad')
-        this.audio.sfx('hit')
-      } else {
-        attacker.actionCooldown = 0
-        if (!this.pass(attacker)) this.setBallOwner(defender)
-        else this.state.message = `${attackName} ${specialName || label}穿透防线${this.counterText(counter)}`
-      }
+      /* 决断传球：由玩家亲自选择传球目标，时间保持冻结 */
+      this.finishDuel()
+      this.beginDuelPassSelect(attacker, { attackerUid: attacker.uid, defenderUid: defender.uid, move, intercept, label, specialName, counter })
       return
     }
 
@@ -1246,10 +1286,10 @@ export class Match {
         }
       }
     }
-    if (ball.pickupDelay <= 0 && Math.hypot(ball.vx, ball.vy) < 7.5) {
+    if (ball.pickupDelay <= 0 && Math.hypot(ball.vx, ball.vy) < 8.5) {
       const seq = this.oneTwo
       let nearest: Player | null = null
-      let nearestDistance = .36
+      let nearestDistance = .44
       for (const player of this.state.players) {
         if (seq && player.uid !== (seq.phase === 'out' ? seq.teammateUid : seq.attackerUid)) continue
         const d = distance(player, ball)
@@ -1283,9 +1323,11 @@ export class Match {
     const resultXp = this.state.winner === 'home' ? 50 : this.state.winner === 'draw' ? 20 : 10
     const dribbles = Object.values(this.dribbleWins).reduce((sum, count) => sum + count, 0)
     const pool = resultXp + this.state.homeScore * 15 + dribbles * 5
-    this.state.players.filter((p) => p.team === 'home').forEach((p) => addXp(p.definitionId, pool))
+    /* 碎片结算：按胜负发放，用于球员突破升星 */
+    const resultShards = this.state.winner === 'home' ? 6 : this.state.winner === 'draw' ? 4 : 2
+    this.state.players.filter((p) => p.team === 'home').forEach((p) => { addXp(p.definitionId, pool); addShards(p.definitionId, resultShards) })
     this.state.message = (this.state.winner === 'home' ? '胜利！你掌控了这片球场。' : this.state.winner === 'away' ? '比赛结束，调整战术再战。' : '势均力敌，本场战平。')
-      + ` · 全队每人 +${pool} 经验（胜负 ${resultXp} + 进球 ${this.state.homeScore * 15} + 过人 ${dribbles * 5}）`
+      + ` · 全队每人 +${pool} 经验（胜负 ${resultXp} + 进球 ${this.state.homeScore * 15} + 过人 ${dribbles * 5}）、+${resultShards} 碎片`
     this.log(this.state.message, this.state.winner === 'home' ? 'good' : 'neutral')
     if (this.state.winner === 'home') {
       storage.set('wins', storage.get<number>('wins', 0) + 1); this.audio.sfx('win')
@@ -1316,6 +1358,7 @@ export class Match {
         if (this.passSelectTimer <= 0 || this.state.ball.ownerId !== this.state.selectedId) {
           this.state.passSelectUid = null
           this.oneTwoSelectFor = null
+          if (this.duelPassPending) { this.state.message = '传球决断超时，球权未丢'; this.log(this.state.message, 'neutral'); this.duelPassPending = null }
           this.state.locked = false
           this.changed()
         }
@@ -1336,7 +1379,7 @@ export class Match {
       const okBuy = levelUp(command.id)
       this.state.message = okBuy
         ? `${getDefinition(command.id).name} 升到 ${entry.level + 1} 级！五维全面提升`
-        : entry.level >= levelCap(entry.star) ? `${getDefinition(command.id).name} 已达当前星级等级上限，先升星` : `升级失败：需要 ${levelCost(entry.level)} 经验`
+        : entry.level >= levelCap(entry.star) ? `${getDefinition(command.id).name} 已达当前星级等级上限，先突破` : `升级失败：需要 ${levelCost(entry.level)} 经验`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'starUp') {
@@ -1344,8 +1387,8 @@ export class Match {
       const entry = entryOf(loadGrowth(), command.id)
       const okBuy = starUp(command.id)
       this.state.message = okBuy
-        ? `${getDefinition(command.id).name} 升到 ${entry.star + 1} 星！等级上限与属性加成提升`
-        : entry.level < levelCap(entry.star) ? `${getDefinition(command.id).name} 需先升到 ${levelCap(entry.star)} 级满级` : `升星失败：需要 ${starCost(entry.star)} 经验`
+        ? `${getDefinition(command.id).name} 突破成功，升到 ${entry.star + 1} 星！等级上限与属性加成提升`
+        : entry.level < levelCap(entry.star) ? `${getDefinition(command.id).name} 需先升到 ${levelCap(entry.star)} 级满级` : `突破失败：需要 ${starCost(entry.star)} 碎片`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'unlockPassive2') {
@@ -1376,18 +1419,15 @@ export class Match {
       }
       storage.set('selectedSquad', { outfield: this.state.selectedOutfield, keeper: this.state.selectedKeeper })
       this.audio.sfx('ui'); this.changed()
-      /* 开球流程：阵容齐了立刻开局 */
-      if (this.state.quickStart && this.state.selectedOutfield.length === 4 && this.state.selectedKeeper) {
-        this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper)
-      }
       return
     }
     if (command.type === 'kickoff') {
       this.state.phase = 'roster'; this.state.quickStart = true; this.state.locked = false; this.state.duel = null
-      this.state.message = '开球 · 选好 4 名场上球员与 1 名门将后立即开局'
+      this.state.message = '开球 · 选好 4 名场上球员与 1 名门将后，点击「一键开赛」'
       this.input = { ...emptyInput }; this.changed(); return
     }
     if (command.type === 'start') {
+      if (!this.state.quickStart) { this.state.message = '请从主页「开球」进入比赛阵容'; this.changed(); return }
       if (this.state.selectedOutfield.length === 4 && this.state.selectedKeeper) this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper)
       else { this.state.message = `还需要选择：场上球员 ${this.state.selectedOutfield.length} / 4，门将 1 名`; this.changed() }
       return
@@ -1400,10 +1440,10 @@ export class Match {
     }
     if (command.type === 'resume' && this.state.phase === 'paused') { this.state.phase = 'playing'; this.changed(); return }
     if (command.type === 'restart' && this.state.phase !== 'menu') { this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper); return }
-    if (command.type === 'roster') { this.state.phase = 'roster'; this.state.quickStart = false; this.state.locked = false; this.state.duel = null; this.input = { ...emptyInput }; this.changed(); return }
+    if (command.type === 'roster') { this.state.phase = 'roster'; this.state.quickStart = false; this.state.locked = false; this.state.duel = null; this.duelPassPending = null; this.state.passSelectUid = null; this.input = { ...emptyInput }; this.changed(); return }
     if (command.type === 'switch') { this.switchPlayer(); return }
     if (command.type === 'menu') {
-      this.state.phase = 'menu'; this.state.locked = false; this.state.duel = null; this.state.passSelectUid = null
+      this.state.phase = 'menu'; this.state.locked = false; this.state.duel = null; this.state.passSelectUid = null; this.duelPassPending = null
       this.input = { ...emptyInput }; this.changed(); return
     }
     if (command.type !== 'input' || this.state.phase !== 'playing' || this.state.duel || this.oneTwo) return
