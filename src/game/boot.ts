@@ -29,7 +29,7 @@ let session: GameSession | null = null
 const keyMap: Partial<Record<string, InputAction>> = {
   KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down',
   KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-  ShiftLeft: 'sprint', ShiftRight: 'sprint', KeyF: 'pass', KeyR: 'shoot',
+  ShiftLeft: 'sprint', ShiftRight: 'sprint', KeyF: 'shoot', Enter: 'pass', NumpadEnter: 'pass',
   KeyQ: 'skill1', KeyE: 'skill2',
 }
 

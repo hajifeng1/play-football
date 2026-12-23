@@ -6,7 +6,7 @@ import {
 import { startGame, stopGame, type GameSession } from '@/game/boot'
 import { KEEPER_PLAYERS, OUTFIELD_PLAYERS, getDefinition } from '@/game/data'
 import { createInitialSnapshot } from '@/game/match'
-import { BOOST_CAP, BOOST_COST, GROW_STATS, PASSIVE2_COST, entryOf, loadGrowth, pullRemote, setGrowthUser } from '@/game/growth'
+import { LEVEL_GROWTH, MAX_STAR, PASSIVE2_COST, PASSIVE2_STAR, STAR_GROWTH, entryOf, levelCap, levelCost, loadGrowth, pullRemote, setGrowthUser, starCost } from '@/game/growth'
 import { getSessionUser, onAuthChange, signIn, signOut, signUp, type AuthUser } from '@/game/auth'
 import type { GrowthEntry } from '@/game/growth'
 import { storage } from '@/game/storage'
@@ -89,27 +89,43 @@ function duelOptions(snapshot: Snapshot): DuelOption[] {
   ]
 }
 
-const statGrowName = { dribble: '盘带', stamina: '体能', speed: '速度', power: '力量', technique: '技巧' }
-
 function GrowthPanel({ player, growth, command }: { player: ReturnType<typeof getDefinition>; growth: Record<string, GrowthEntry>; command: (value: GameCommand) => void }) {
   const entry = entryOf(growth, player.id)
+  const cap = levelCap(entry.star)
+  const maxed = entry.level >= cap
+  const boost = Math.round(entry.level * LEVEL_GROWTH + (entry.star - 1) * STAR_GROWTH)
+  const lvCost = levelCost(entry.level)
+  const stCost = starCost(entry.star)
   return (
     <div className="growth-panel">
+      <div className="growth-head">
+        <span className="growth-stars" title={`${entry.star} 星 · 每星额外 +${STAR_GROWTH}% 全属性`}>
+          {Array.from({ length: MAX_STAR }, (_, i) => <i key={i} className={i < entry.star ? 'on' : ''}>★</i>)}
+        </span>
+        <span className="growth-level">Lv.<b>{entry.level}</b><small>/{cap}</small></span>
+        <span className="growth-boost">全属性 <b>+{boost}%</b></span>
+      </div>
+      <div className="growth-xp-bar" title={`经验 ${entry.xp}`}>
+        <span style={{ width: `${Math.min(100, entry.xp / Math.max(1, maxed ? stCost : lvCost) * 100)}%` }} />
+      </div>
       <div className="growth-head"><Zap size={12} /> 经验 <b>{entry.xp}</b><small>赛后按胜负 · 进球 · 过人结算</small></div>
       <div className="growth-stats">
-        {GROW_STATS.map((stat) => {
-          const pct = entry.boost[stat] ?? 0
-          return <button key={stat} className={pct > 0 ? 'grown' : ''} disabled={pct >= BOOST_CAP || entry.xp < BOOST_COST}
-            title={`每点 +1%（消耗 ${BOOST_COST} 经验），单维上限 +${BOOST_CAP}%`}
-            onClick={() => command({ type: 'growStat', id: player.id, stat })}>
-            {statGrowName[stat]} <b>{pct > 0 ? `+${pct}%` : `+1%`}</b>
-          </button>
-        })}
+        <button className={maxed ? '' : 'grown'} disabled={maxed || entry.xp < lvCost}
+          title={`升到 ${entry.level + 1} 级，全五维 +${LEVEL_GROWTH}%（消耗 ${lvCost} 经验）`}
+          onClick={() => command({ type: 'levelUp', id: player.id })}>
+          升级 <b>{maxed ? '满级' : `Lv.${entry.level + 1} · ${lvCost} 经验`}</b>
+        </button>
+        <button className={entry.star >= MAX_STAR ? '' : 'grown'} disabled={entry.star >= MAX_STAR || !maxed || entry.xp < stCost}
+          title={entry.star >= MAX_STAR ? '已满星' : maxed ? `升到 ${entry.star + 1} 星：等级上限 +10，全属性 +${STAR_GROWTH}%（消耗 ${stCost} 经验）` : `需先升到 ${cap} 级满级`}
+          onClick={() => command({ type: 'starUp', id: player.id })}>
+          {entry.star >= MAX_STAR ? '已满星' : `升星 ★${entry.star + 1}`} <b>{entry.star >= MAX_STAR ? 'MAX' : maxed ? `${stCost} 经验` : `需 Lv.${cap}`}</b>
+        </button>
       </div>
       {player.passive2 && (
-        <button className={`growth-passive ${entry.passive2 ? 'owned' : ''}`} disabled={entry.passive2 || entry.xp < PASSIVE2_COST}
+        <button className={`growth-passive ${entry.passive2 ? 'owned' : ''}`} disabled={entry.passive2 || entry.star < PASSIVE2_STAR || entry.xp < PASSIVE2_COST}
+          title={entry.passive2 ? '' : `需要 ${PASSIVE2_STAR} 星 + ${PASSIVE2_COST} 经验`}
           onClick={() => command({ type: 'unlockPassive2', id: player.id })}>
-          {entry.passive2 ? `第二被动已解锁 · ${player.passive2.name}` : `解锁第二被动「${player.passive2.name}」 · ${PASSIVE2_COST} 经验`}
+          {entry.passive2 ? `第二被动已解锁 · ${player.passive2.name}` : entry.star < PASSIVE2_STAR ? `第二被动「${player.passive2.name}」· ${PASSIVE2_STAR} 星解锁` : `解锁第二被动「${player.passive2.name}」 · ${PASSIVE2_COST} 经验`}
         </button>
       )}
       {entry.passive2 && player.passive2 && <p className="growth-passive-desc">{player.passive2.name}：{player.passive2.description}</p>}
@@ -246,8 +262,8 @@ export default function Home() {
             <div className="menu-keys">
               <div><kbd>WASD</kbd><span>移动</span></div>
               <div><kbd>SHIFT</kbd><span>冲刺</span></div>
-              <div><kbd>F</kbd><span>选择目标传球</span></div>
-              <div><kbd>R</kbd><span>射门（短按）</span></div>
+              <div><kbd>Enter</kbd><span>选择目标传球</span></div>
+              <div><kbd>F</kbd><span>射门（短按）</span></div>
               <div><kbd>Q / E</kbd><span>专属技能</span></div>
               <div><kbd>TAB</kbd><span>换人（含门将）</span></div>
               <div><kbd>ESC</kbd><span>暂停</span></div>
@@ -394,13 +410,13 @@ export default function Home() {
                   })}
                 </div>
               </div>}
-              <div className="control-hint"><span><kbd>WASD</kbd> 移动</span><span><kbd>SHIFT</kbd> 冲刺</span><span><kbd>F</kbd> 选择目标传球</span><span><kbd>R</kbd> 射门</span><span><kbd>Q/E</kbd> 技能</span><span><kbd>TAB</kbd> 换人</span></div>
+              <div className="control-hint"><span><kbd>WASD</kbd> 移动</span><span><kbd>SHIFT</kbd> 冲刺</span><span><kbd>Enter</kbd> 选择目标传球</span><span><kbd>F</kbd> 射门</span><span><kbd>Q/E</kbd> 技能</span><span><kbd>TAB</kbd> 换人</span></div>
               <div className="realtime-actions">
-                <button {...actionProps('pass')}><kbd>F</kbd><span>传球</span></button>
+                <button {...actionProps('pass')}><kbd>⏎</kbd><span>传球</span></button>
                 <button {...actionProps('skill1')}><kbd>Q</kbd><span>{controlledDef?.skills[0]?.name ?? '技能一'}</span></button>
                 <button {...actionProps('skill2')}><kbd>E</kbd><span>{controlledDef?.skills[1]?.name ?? '技能二'}</span></button>
                 <button className="sprint-action" {...actionProps('sprint')}><kbd>SHIFT</kbd><span>冲刺</span></button>
-                <button className="shoot-action" {...actionProps('shoot')}><kbd>R</kbd><span>射门</span></button>
+                <button className="shoot-action" {...actionProps('shoot')}><kbd>F</kbd><span>射门</span></button>
               </div>
               <div className="move-pad joystick" ref={joystickRef}
                 onPointerDown={(event) => { event.preventDefault(); joystickPointer.current = event.pointerId; event.currentTarget.setPointerCapture(event.pointerId); updateJoystick(event.clientX, event.clientY) }}

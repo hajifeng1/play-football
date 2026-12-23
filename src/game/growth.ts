@@ -1,18 +1,36 @@
 import { storage } from './storage'
 import { isSupabaseEnabled, supabase } from './supabase'
 
-/** 可成长的五维属性（体能影响体能上限，其余影响临场判定） */
-export const GROW_STATS = ['dribble', 'stamina', 'speed', 'power', 'technique'] as const
-export type GrowStat = (typeof GROW_STATS)[number]
-
-export const BOOST_CAP = 15
-export const BOOST_COST = 10
-export const PASSIVE2_COST = 120
+/** 卡牌式成长：升级 + 升星。升级消耗经验全面提升五维；升星提高等级上限并附加星级加成 */
+export const MAX_STAR = 5
+/** 每级全五维 +1.5% */
+export const LEVEL_GROWTH = 1.5
+/** 每星额外 +3% */
+export const STAR_GROWTH = 3
+export const PASSIVE2_COST = 150
+/** 解锁第二被动所需星级 */
+export const PASSIVE2_STAR = 3
 
 export interface GrowthEntry {
   xp: number
-  boost: Partial<Record<GrowStat, number>>
+  level: number
+  star: number
   passive2: boolean
+}
+
+/** 当前星级下的等级上限：1星10级，每星+10，5星满级50 */
+export function levelCap(star: number): number {
+  return Math.min(50, Math.max(1, star) * 10)
+}
+
+/** 升到下一级所需经验 */
+export function levelCost(level: number): number {
+  return 15 + level * 5
+}
+
+/** 升星所需经验（需先升满当前星级等级） */
+export function starCost(star: number): number {
+  return 80 * star
 }
 
 const KEY = 'playerGrowth'
@@ -50,7 +68,23 @@ export async function pullRemote(): Promise<boolean> {
 }
 
 export function loadGrowth(): Record<string, GrowthEntry> {
-  return storage.get<Record<string, GrowthEntry>>(KEY, {})
+  const raw = storage.get<Record<string, GrowthEntry & { boost?: Record<string, number> }>>(KEY, {})
+  /* 旧版按单维加成的存档迁移为等级制：总加成换算成等级 */
+  for (const id of Object.keys(raw)) {
+    const entry = raw[id] as GrowthEntry & { boost?: Record<string, number> }
+    if (entry.boost) {
+      const values = Object.values(entry.boost)
+      const avg = values.length ? values.reduce((a, b) => a + b, 0) / values.length : 0
+      entry.level = Math.max(0, Math.round(avg / LEVEL_GROWTH))
+      entry.star = 1
+      delete entry.boost
+      raw[id] = entry
+    }
+    if (typeof entry.star !== 'number' || entry.star < 1) entry.star = 1
+    if (typeof entry.level !== 'number') entry.level = 0
+    entry.level = Math.min(entry.level, levelCap(entry.star))
+  }
+  return raw as Record<string, GrowthEntry>
 }
 
 export function saveGrowth(growth: Record<string, GrowthEntry>) {
@@ -59,7 +93,7 @@ export function saveGrowth(growth: Record<string, GrowthEntry>) {
 }
 
 export function entryOf(growth: Record<string, GrowthEntry>, id: string): GrowthEntry {
-  return growth[id] ?? { xp: 0, boost: {}, passive2: false }
+  return growth[id] ?? { xp: 0, level: 0, star: 1, passive2: false }
 }
 
 export function addXp(id: string, amount: number) {
@@ -70,24 +104,39 @@ export function addXp(id: string, amount: number) {
   saveGrowth(growth)
 }
 
-/** 购买 1% 属性成长，返回是否成功 */
-export function buyBoost(id: string, stat: GrowStat): boolean {
+/** 升级：消耗经验，全五维提升，返回是否成功 */
+export function levelUp(id: string): boolean {
   const growth = loadGrowth()
   const entry = entryOf(growth, id)
-  const current = entry.boost[stat] ?? 0
-  if (current >= BOOST_CAP || entry.xp < BOOST_COST) return false
-  entry.xp -= BOOST_COST
-  entry.boost[stat] = current + 1
+  if (entry.level >= levelCap(entry.star)) return false
+  const cost = levelCost(entry.level)
+  if (entry.xp < cost) return false
+  entry.xp -= cost
+  entry.level += 1
   growth[id] = entry
   saveGrowth(growth)
   return true
 }
 
-/** 解锁第二被动，返回是否成功 */
+/** 升星：需升满当前星级等级，消耗大量经验，返回是否成功 */
+export function starUp(id: string): boolean {
+  const growth = loadGrowth()
+  const entry = entryOf(growth, id)
+  if (entry.star >= MAX_STAR || entry.level < levelCap(entry.star)) return false
+  const cost = starCost(entry.star)
+  if (entry.xp < cost) return false
+  entry.xp -= cost
+  entry.star += 1
+  growth[id] = entry
+  saveGrowth(growth)
+  return true
+}
+
+/** 解锁第二被动，返回是否成功（需 3 星 + 经验） */
 export function buyPassive2(id: string): boolean {
   const growth = loadGrowth()
   const entry = entryOf(growth, id)
-  if (entry.passive2 || entry.xp < PASSIVE2_COST) return false
+  if (entry.passive2 || entry.star < PASSIVE2_STAR || entry.xp < PASSIVE2_COST) return false
   entry.xp -= PASSIVE2_COST
   entry.passive2 = true
   growth[id] = entry
@@ -95,8 +144,10 @@ export function buyPassive2(id: string): boolean {
   return true
 }
 
-export function boostPercent(id: string, stat: GrowStat): number {
-  return entryOf(loadGrowth(), id).boost[stat] ?? 0
+/** 成长总加成（%）：等级×1.5% + (星级-1)×3%，对所有五维一致 */
+export function boostPercent(id: string): number {
+  const entry = entryOf(loadGrowth(), id)
+  return Math.round(entry.level * LEVEL_GROWTH + (entry.star - 1) * STAR_GROWTH)
 }
 
 export function hasPassive2(id: string): boolean {

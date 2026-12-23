@@ -107,7 +107,17 @@ svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .growth-head { display: flex; align-items: center; gap: 6px; color: var(--lime); font-size: 10px; }
 .growth-head b { font-size: 13px; }
 .growth-head small { margin-left: auto; color: #7d9184; font-size: 8px; }
-.growth-stats { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; margin-top: 8px; }
+.growth-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 8px; }
+.growth-stars { display: inline-flex; gap: 1px; font-size: 12px; }
+.growth-stars i { font-style: normal; color: #3a4d3f; }
+.growth-stars i.on { color: #ffd94d; text-shadow: 0 0 6px #ffd94d55; }
+.growth-level { color: #cfe0d3; font-size: 11px; }
+.growth-level b { color: var(--lime); font-size: 14px; }
+.growth-level small { color: #7d9184; }
+.growth-boost { margin-left: auto; color: #cfe0d3; font-size: 10px; }
+.growth-boost b { color: var(--lime); }
+.growth-xp-bar { height: 5px; border-radius: 3px; background: #0c1a11; overflow: hidden; margin-top: 8px; }
+.growth-xp-bar span { display: block; height: 100%; background: linear-gradient(90deg, #9edd22, #d7ff55); transition: width .3s; }
 .growth-stats button { padding: 6px 2px; border: 1px solid #ffffff22; border-radius: 5px; background: #122419; color: #cfe0d3; font-size: 9px; cursor: pointer; }
 .growth-stats button b { display: block; color: var(--lime); font-size: 9px; margin-top: 2px; }
 .growth-stats button.grown { border-color: #d7ff5566; background: #1a3323; }

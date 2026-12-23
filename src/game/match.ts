@@ -1,6 +1,6 @@
 import { AudioSystem } from './audio'
 import { DEFAULT_KEEPER, DEFAULT_OUTFIELD, FIELD, KEEPER_PLAYERS, MATCH_DURATION, OUTFIELD_PLAYERS, PLAYERS, STAT_MAX, getDefinition } from './data'
-import { addXp, boostPercent, buyBoost, buyPassive2, hasPassive2, PASSIVE2_COST } from './growth'
+import { addXp, boostPercent, buyPassive2, entryOf, hasPassive2, levelCost, levelUp, levelCap, loadGrowth, starCost, starUp, PASSIVE2_COST, PASSIVE2_STAR } from './growth'
 import { storage } from './storage'
 import type { AttackCategory, DefenseCategory, DuelChoice, DuelMove, DuelState, GameCommand, InputAction, MatchState, MoveElement, Player, PlayerDefinition, Skill, Snapshot, Team } from './types'
 
@@ -84,7 +84,7 @@ export class Match {
 
   private makePlayer(definition: PlayerDefinition, team: Team, index: number, forceKeeper = false): Player {
     const grownStats = Object.fromEntries(
-      Object.entries(definition.stats).map(([key, value]) => [key, Math.min(STAT_MAX, Math.round(value * (1 + boostPercent(definition.id, key as 'dribble' | 'stamina' | 'speed' | 'power' | 'technique') / 100)))]),
+      Object.entries(definition.stats).map(([key, value]) => [key, Math.min(STAT_MAX, Math.round(value * (1 + boostPercent(definition.id) / 100)))]),
     ) as unknown as PlayerDefinition['stats']
     const maxEnergy = Math.round(55 + grownStats.stamina * .0375)
     return {
@@ -114,7 +114,7 @@ export class Match {
     this.oneTwo = null; this.oneTwoSelectFor = null
     this.dribbleWins = {}
     this.resetPositions('home')
-    this.log('动态实时比赛开始！WASD 移动，F 传球、R 蓄力射门。', 'good')
+    this.log('动态实时比赛开始！WASD 移动，Enter 传球、F 射门。', 'good')
     this.audio.sfx('ui')
     this.changed()
   }
@@ -221,7 +221,7 @@ export class Match {
     const speed = skill ? 8.8 : 5.9 + player.pass * .0018
     this.releaseBall(player, dx / length * speed, dy / length * speed, false)
     player.facingX = dx / length; player.facingY = dy / length
-    player.actionCooldown = .35
+    player.actionCooldown = .2
     player.energy = Math.max(0, player.energy - 3)
     this.lastPasserId = player.uid
     this.state.message = skill ? `${this.definition(player).name} · ${skill.name}！` : `${this.definition(player).name} 传给 ${this.definition(target).name}`
@@ -247,7 +247,7 @@ export class Match {
     this.state.passSelectUid = target.uid
     this.passSelectTimer = 3
     this.state.locked = true
-    this.state.message = `时间已暂停 · 传球目标：${this.definition(target).name} · A/D 或 ←/→ 切换 · 再按 F 确认`
+    this.state.message = `时间已暂停 · 传球目标：${this.definition(target).name} · A/D 或 ←/→ 切换 · 再按 Enter 确认`
     this.audio.sfx('ui')
     this.changed()
   }
@@ -259,7 +259,7 @@ export class Match {
     const next = candidates[(index + step + candidates.length) % candidates.length]
     this.state.passSelectUid = next.uid
     this.passSelectTimer = 3
-    this.state.message = `传球目标：${this.definition(next).name} · 再按 F 确认`
+    this.state.message = `传球目标：${this.definition(next).name} · 再按 Enter 确认`
     this.audio.sfx('ui')
     this.changed()
   }
@@ -271,7 +271,7 @@ export class Match {
     this.state.passSelectUid = target.uid
     this.passSelectTimer = 3
     this.state.locked = true
-    this.state.message = `二过一配合 · 做球队友：${this.definition(target).name} · A/D 或 ←/→ 切换 · 再按 F 确认`
+    this.state.message = `二过一配合 · 做球队友：${this.definition(target).name} · A/D 或 ←/→ 切换 · 再按 Enter 确认`
     this.audio.sfx('ui')
     this.changed()
   }
@@ -346,7 +346,7 @@ export class Match {
     const length = Math.hypot(dx, dy) || 1
     const speed = 7 + player.shoot * .0029 + charge * 2 + (skill?.power ?? 0) * .025 + (mods?.speedBonus ?? 0)
     this.releaseBall(player, dx / length * speed, dy / length * speed, true, goalIntent)
-    player.actionCooldown = .6
+    player.actionCooldown = .35
     player.energy = Math.max(0, player.energy - 5)
     this.state.shotCharge = 0; this.state.charging = false
     this.state.message = `${mods?.label ?? skill ? (mods?.label ?? skill!.name) + ' · ' : ''}射门 ${chance}% · ${dist < 3 ? '近距离打门！' : '皮球飞向球门！'}`
@@ -1325,15 +1325,27 @@ export class Match {
       this.updateBall(dt)
     }
     this.emitClock += dt
-    if (this.emitClock >= .1) { this.emitClock = 0; this.changed() }
+    if (this.emitClock >= .05) { this.emitClock = 0; this.changed() }
   }
 
   dispatch(command: GameCommand) {
     if (command.type === 'mute') { this.state.muted = this.audio.toggleMute(); this.changed(); return }
-    if (command.type === 'growStat') {
+    if (command.type === 'levelUp') {
       if (this.state.phase !== 'roster') return
-      const okBuy = buyBoost(command.id, command.stat)
-      this.state.message = okBuy ? `${getDefinition(command.id).name} · ${command.stat} 成长 +1%（上限 +15%）` : '经验不足，或该属性已达到 +15% 成长上限'
+      const entry = entryOf(loadGrowth(), command.id)
+      const okBuy = levelUp(command.id)
+      this.state.message = okBuy
+        ? `${getDefinition(command.id).name} 升到 ${entry.level + 1} 级！五维全面提升`
+        : entry.level >= levelCap(entry.star) ? `${getDefinition(command.id).name} 已达当前星级等级上限，先升星` : `升级失败：需要 ${levelCost(entry.level)} 经验`
+      this.audio.sfx('ui'); this.changed(); return
+    }
+    if (command.type === 'starUp') {
+      if (this.state.phase !== 'roster') return
+      const entry = entryOf(loadGrowth(), command.id)
+      const okBuy = starUp(command.id)
+      this.state.message = okBuy
+        ? `${getDefinition(command.id).name} 升到 ${entry.star + 1} 星！等级上限与属性加成提升`
+        : entry.level < levelCap(entry.star) ? `${getDefinition(command.id).name} 需先升到 ${levelCap(entry.star)} 级满级` : `升星失败：需要 ${starCost(entry.star)} 经验`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'unlockPassive2') {
@@ -1341,7 +1353,7 @@ export class Match {
       const definition = getDefinition(command.id)
       if (!definition.passive2) return
       const okBuy = buyPassive2(command.id)
-      this.state.message = okBuy ? `${definition.name} 解锁第二被动「${definition.passive2.name}」！` : `解锁失败：需要 ${PASSIVE2_COST} 经验，且每名球员只能解锁一次`
+      this.state.message = okBuy ? `${definition.name} 解锁第二被动「${definition.passive2.name}」！` : `解锁失败：需要 ${PASSIVE2_STAR} 星 + ${PASSIVE2_COST} 经验，且每名球员只能解锁一次`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'toggleRoster' && this.state.phase === 'roster') {

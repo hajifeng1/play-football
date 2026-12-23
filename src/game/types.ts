@@ -161,6 +161,7 @@ export type GameCommand =
   | { type: 'duel'; choice: DuelChoice }
   | { type: 'duelCategory'; category: AttackCategory | DefenseCategory }
   | { type: 'duelMove'; move: DuelMove }
-  | { type: 'growStat'; id: string; stat: 'dribble' | 'stamina' | 'speed' | 'power' | 'technique' }
+  | { type: 'levelUp'; id: string }
+  | { type: 'starUp'; id: string }
   | { type: 'unlockPassive2'; id: string }
   | { type: 'mute' }
