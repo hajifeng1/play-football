@@ -5,5 +5,5 @@ import { SUPABASE_ANON_KEY, SUPABASE_URL } from './supabaseConfig'
 export const isSupabaseEnabled = !SUPABASE_URL.includes('你的项目') && SUPABASE_ANON_KEY.length > 20
 
 export const supabase: SupabaseClient | null = isSupabaseEnabled
-  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: false } })
+  ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
   : null

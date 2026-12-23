@@ -116,3 +116,16 @@ svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .growth-passive:disabled { cursor: default; opacity: .6; }
 .growth-passive.owned { border-style: solid; background: #d7ff5522; opacity: 1; font-weight: 700; }
 .growth-passive-desc { margin-top: 6px; color: #91a398; font-size: 8px; line-height: 1.6; }
+/* —— 账号面板 —— */
+.auth-panel h3 { display: flex; align-items: center; gap: 8px; }
+.auth-form { display: grid; gap: 8px; }
+.auth-form input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: #0b1a12; color: #e7f3e9; font-size: 12px; outline: none; }
+.auth-form input:focus { border-color: var(--lime); }
+.auth-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.auth-actions .primary-button, .auth-actions .secondary-button { margin: 0 !important; }
+.auth-form small, .auth-logged small { color: #7d9184; font-size: 9px; line-height: 1.6; }
+.auth-message { color: var(--lime); font-size: 10px; }
+.auth-logged { display: grid; gap: 8px; }
+.auth-logged p { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.auth-logged p b { color: var(--lime); }
+.auth-logged p span { color: #cfe0d3; word-break: break-all; }

@@ -56,6 +56,7 @@ try {
   check((await state()).phase === 'menu', 'game boots into the main menu phase')
   check(await page.locator('.menu-hero h1').count() === 1 && (await page.locator('.menu-hero h1').innerText()).includes('无限突破'), 'main menu renders the game title')
   check(await page.locator('.menu-keys > div').count() === 8, 'main menu shows the full controls overview')
+  check(await page.locator('.auth-email').count() === 1 && await page.locator('.auth-password').count() === 1, 'main menu offers account register and login inputs')
   await page.screenshot({ path: join(SHOTS, '00-menu.png') })
 
   await page.locator('.menu-actions .secondary-button').click()

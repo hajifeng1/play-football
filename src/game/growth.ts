@@ -18,21 +18,29 @@ export interface GrowthEntry {
 const KEY = 'playerGrowth'
 
 /* —— Supabase 同步：本地先写，400ms 防抖后推送到云端；启动时从云端拉取覆盖本地 —— */
+/* 已登录时云存档按账号隔离，未登录则写入公共游客档 */
 let syncTimer: number | null = null
+let currentUserId: string | null = null
+
+export function setGrowthUser(uid: string | null) {
+  currentUserId = uid
+}
+
+const rowId = () => currentUserId ?? 'save'
 
 function syncRemote(growth: Record<string, GrowthEntry>) {
   if (!isSupabaseEnabled || !supabase) return
   if (syncTimer !== null) window.clearTimeout(syncTimer)
   syncTimer = window.setTimeout(() => {
-    supabase?.from('player_growth').upsert({ id: 'save', data: growth, updated_at: new Date().toISOString() }).then(() => {}, () => {})
+    supabase?.from('player_growth').upsert({ id: rowId(), data: growth, updated_at: new Date().toISOString() }).then(() => {}, () => {})
   }, 400)
 }
 
-/** 启动时调用：从 Supabase 拉取存档；成功返回 true 并已覆盖本地 */
+/** 启动/登录时调用：从 Supabase 拉取该账号的存档；成功返回 true 并已覆盖本地 */
 export async function pullRemote(): Promise<boolean> {
   if (!isSupabaseEnabled || !supabase) return false
   try {
-    const { data, error } = await supabase.from('player_growth').select('data').eq('id', 'save').maybeSingle()
+    const { data, error } = await supabase.from('player_growth').select('data').eq('id', rowId()).maybeSingle()
     if (error || !data || !data.data) return false
     storage.set(KEY, data.data as Record<string, GrowthEntry>)
     return true

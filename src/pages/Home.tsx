@@ -6,7 +6,8 @@ import {
 import { startGame, stopGame, type GameSession } from '@/game/boot'
 import { KEEPER_PLAYERS, OUTFIELD_PLAYERS, getDefinition } from '@/game/data'
 import { createInitialSnapshot } from '@/game/match'
-import { BOOST_CAP, BOOST_COST, GROW_STATS, PASSIVE2_COST, entryOf, loadGrowth, pullRemote } from '@/game/growth'
+import { BOOST_CAP, BOOST_COST, GROW_STATS, PASSIVE2_COST, entryOf, loadGrowth, pullRemote, setGrowthUser } from '@/game/growth'
+import { getSessionUser, onAuthChange, signIn, signOut, signUp, type AuthUser } from '@/game/auth'
 import type { GrowthEntry } from '@/game/growth'
 import { storage } from '@/game/storage'
 import type { GameCommand, InputAction, Snapshot } from '@/game/types'
@@ -122,11 +123,37 @@ export default function Home() {
   const [snapshot, setSnapshot] = useState<Snapshot>(() => createInitialSnapshot())
   const [wins, setWins] = useState(() => storage.get<number>('wins', 0))
   const [, refreshGrowth] = useState(0)
+  const [user, setUser] = useState<AuthUser | null>(null)
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authMessage, setAuthMessage] = useState('')
 
   useEffect(() => {
-    /* 启动时从 Supabase 拉取云端成长存档（未配置则直接返回） */
-    pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
+    /* 启动：恢复登录会话 + 从 Supabase 拉取该账号的成长存档 */
+    getSessionUser().then((sessionUser) => {
+      setUser(sessionUser)
+      setGrowthUser(sessionUser?.uid ?? null)
+      pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
+    })
+    return onAuthChange((sessionUser) => {
+      setUser(sessionUser)
+      setGrowthUser(sessionUser?.uid ?? null)
+      pullRemote().then((pulled) => { if (pulled) refreshGrowth((n) => n + 1) })
+    })
   }, [])
+
+  const runAuth = async (mode: 'login' | 'register') => {
+    const email = authEmail.trim(), password = authPassword
+    if (!email || !password) { setAuthMessage('请输入邮箱和密码'); return }
+    if (password.length < 6) { setAuthMessage('密码至少 6 位'); return }
+    setAuthMessage('请稍候…')
+    const result = mode === 'login' ? await signIn(email, password) : await signUp(email, password)
+    if (!result.ok) { setAuthMessage(result.error); return }
+    if (result.needsConfirm) { setAuthMessage('注册成功！已发送确认邮件，请到邮箱点击确认后再登录'); return }
+    setAuthMessage('')
+    setAuthPassword('')
+  }
+  const runSignOut = async () => { await signOut(); setUser(null); setGrowthUser(null); setAuthMessage('已退出登录') }
 
   useEffect(() => {
     if (!canvasRef.current) return
@@ -227,6 +254,28 @@ export default function Home() {
               <div><kbd>M</kbd><span>静音</span></div>
             </div>
             <p className="menu-tip">从主页按 <kbd>Space</kbd> 可直接进入阵容；选好 4 名球员与 1 名门将后，<kbd>Space</kbd> 一键开赛。</p>
+          </section>
+          <section className="menu-panel auth-panel" aria-label="账号与云存档">
+            <h3><Users /> 账号 · 云存档</h3>
+            {user ? (
+              <div className="auth-logged">
+                <p><b>已登录</b><span>{user.email}</span></p>
+                <small>成长存档正同步到此账号，换设备登录即可继续养成。</small>
+                <button className="secondary-button" onClick={runSignOut}>退出登录</button>
+              </div>
+            ) : (
+              <div className="auth-form">
+                <input className="auth-email" type="email" placeholder="邮箱" value={authEmail} onChange={(event) => setAuthEmail(event.target.value)} />
+                <input className="auth-password" type="password" placeholder="密码（至少 6 位）" value={authPassword} onChange={(event) => setAuthPassword(event.target.value)}
+                  onKeyDown={(event) => { if (event.key === 'Enter') runAuth('login') }} />
+                <div className="auth-actions">
+                  <button className="primary-button" onClick={() => runAuth('login')}>登录</button>
+                  <button className="secondary-button" onClick={() => runAuth('register')}>注册</button>
+                </div>
+                <small>未登录为游客模式（仅本机存档）；登录后养成进度自动同步云端。</small>
+                {authMessage && <p className="auth-message">{authMessage}</p>}
+              </div>
+            )}
           </section>
         </main>
       )}
