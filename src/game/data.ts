@@ -170,6 +170,17 @@ export const PLAYERS: PlayerDefinition[] = RAW_PLAYERS.map(scaleStats)
 
 export const OUTFIELD_PLAYERS = PLAYERS.filter((player) => !player.keeper)
 export const KEEPER_PLAYERS = PLAYERS.filter((player) => player.keeper || player.keeperEligible)
+
+/** 球员系别：技巧/力量/速度三项中的最高项决定该球员属于 技/力/速 哪一系，同系球员共用一套养成材料 */
+export type ElementClass = 'skill' | 'power' | 'speed'
+export const ELEMENT_CLASS_NAME: Record<ElementClass, string> = { skill: '技', power: '力', speed: '速' }
+export const ELEMENT_CLASS_FULL: Record<ElementClass, string> = { skill: '技巧系', power: '力量系', speed: '速度系' }
+export function elementClassOf(def: PlayerDefinition): ElementClass {
+  const s = def.stats
+  if (s.power >= s.technique && s.power >= s.speed) return 'power'
+  if (s.speed >= s.technique) return 'speed'
+  return 'skill'
+}
 export const getDefinition = (id: string) => PLAYERS.find((player) => player.id === id)!
 export const DEFAULT_OUTFIELD = ['xuyf', 'chensc', 'wangs', 'liyc']
 export const DEFAULT_KEEPER = 'han'

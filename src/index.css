@@ -165,3 +165,36 @@ svg { width: 18px; height: 18px; stroke-width: 1.8; }
 .detail-role { color: #91a398; font-size: 12px; margin-top: 4px; }
 .detail-stats { margin: 14px 0; }
 .hint-dock { justify-content: space-between; }
+
+/* —— 挑战入口 / 赛季闯关 / 徽章墙 / 系别标签 —— */
+.menu-challenges { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+.challenge-button { display: inline-flex; align-items: center; gap: 7px; padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: #0d1f14cc; color: #cfe0d3; font-size: 12px; cursor: pointer; transition: border-color .2s, color .2s; }
+.challenge-button:hover:not(:disabled) { border-color: #d7ff5588; color: var(--lime); }
+.challenge-button:disabled { opacity: .45; cursor: not-allowed; }
+.challenge-button svg { width: 14px; height: 14px; color: var(--lime); }
+.class-chip { display: inline-block; margin-left: 6px; padding: 2px 7px; border-radius: 999px; font-size: 9px; font-weight: 700; vertical-align: middle; }
+.class-chip.skill { background: #2b4bd824; color: #7d9bff; border: 1px solid #7d9bff55; }
+.class-chip.power { background: #d84a2b22; color: #ff8a6b; border: 1px solid #ff8a6b55; }
+.class-chip.speed { background: #2bd88a1e; color: #5fe8a8; border: 1px solid #5fe8a855; }
+.season-modal { width: min(720px, 94vw); text-align: left; }
+.season-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 16px; }
+.season-level { display: grid; gap: 4px; padding: 12px 8px; border: 1px solid var(--line); border-radius: 8px; background: #0d1f14; color: #cfe0d3; font-size: 11px; cursor: pointer; text-align: center; }
+.season-level b { font-size: 12px; }
+.season-level small { font-size: 9px; color: #7d9184; }
+.season-level.playable { border-color: #d7ff5588; background: #16281a; }
+.season-level.playable small { color: var(--lime); }
+.season-level.cleared { border-color: #5fe8a866; }
+.season-level.cleared small { color: #5fe8a8; }
+.season-level.locked { opacity: .4; cursor: not-allowed; }
+.season-hint { margin-top: 14px; color: #7d9184; font-size: 10px; }
+.badge-modal { width: min(640px, 94vw); text-align: left; }
+.badge-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 16px; }
+.badge { display: grid; gap: 4px; justify-items: center; padding: 14px 8px; border: 1px solid var(--line); border-radius: 10px; background: #0d1f14; text-align: center; opacity: .38; filter: grayscale(1); }
+.badge.on { opacity: 1; filter: none; border-color: #ffd94d66; background: linear-gradient(160deg, #231d0c, #0d1f14); }
+.badge svg { width: 22px; height: 22px; color: #ffd94d; }
+.badge b { font-size: 12px; color: #e7f3e9; }
+.badge small { font-size: 9px; color: #7d9184; line-height: 1.5; }
+@media (max-width: 720px) {
+  .season-grid { grid-template-columns: repeat(2, 1fr); }
+  .badge-grid { grid-template-columns: repeat(2, 1fr); }
+}

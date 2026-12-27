@@ -4,9 +4,9 @@ import {
   Sparkles, Swords, Timer, Trophy, Users, Volume2, VolumeX, Wind, Zap,
 } from 'lucide-react'
 import { startGame, stopGame, type GameSession } from '@/game/boot'
-import { KEEPER_PLAYERS, OUTFIELD_PLAYERS, getDefinition } from '@/game/data'
+import { ELEMENT_CLASS_FULL, KEEPER_PLAYERS, OUTFIELD_PLAYERS, elementClassOf, getDefinition } from '@/game/data'
 import { createInitialSnapshot } from '@/game/match'
-import { LEVEL_GROWTH, MAX_STAR, PASSIVE2_COST, PASSIVE2_STAR, STAR_GROWTH, entryOf, levelCap, levelCost, loadGrowth, pullRemote, setGrowthUser, starCost } from '@/game/growth'
+import { BADGES, LEVEL_GROWTH, MATERIAL_NAME, MAX_STAR, PASSIVE2_COST, PASSIVE2_STAR, SEASON_LEVELS, STAR_GROWTH, dailyDone, entryOf, levelCap, levelCost, levelMatCost, loadGrowth, loadInventory, pullRemote, seasonProgress, setGrowthUser, starCost, starMatCost, unlockedBadges } from '@/game/growth'
 import { getSessionUser, onAuthChange, signIn, signOut, signUp, type AuthUser } from '@/game/auth'
 import type { GrowthEntry } from '@/game/growth'
 import { storage } from '@/game/storage'
@@ -96,9 +96,18 @@ function GrowthPanel({ player, growth, command }: { player: ReturnType<typeof ge
   const boost = Math.round(entry.level * LEVEL_GROWTH + (entry.star - 1) * STAR_GROWTH)
   const lvCost = levelCost(entry.level)
   const stCost = starCost(entry.star)
+  /* 系别与材料：按技巧/力量/速度最高项定系，同系共用一套材料 */
+  const cls = elementClassOf(player)
+  const matName = MATERIAL_NAME[cls]
+  const inv = loadInventory()
+  const lvMat = levelMatCost(entry.level)
+  const stMat = starMatCost(entry.star)
+  const lvMatShort = inv[cls] < lvMat
+  const stMatShort = inv[cls] < stMat
   return (
     <div className="growth-panel">
       <div className="growth-head">
+        <span className={`class-chip ${cls}`}>{ELEMENT_CLASS_FULL[cls]}</span>
         <span className="growth-stars" title={`${entry.star} 星 · 每星额外 +${STAR_GROWTH}% 全属性`}>
           {Array.from({ length: MAX_STAR }, (_, i) => <i key={i} className={i < entry.star ? 'on' : ''}>★</i>)}
         </span>
@@ -110,16 +119,17 @@ function GrowthPanel({ player, growth, command }: { player: ReturnType<typeof ge
       </div>
       <div className="growth-head"><Zap size={12} /> 经验 <b>{entry.xp}</b><small>赛后按胜负 · 进球 · 过人结算</small></div>
       <div className="growth-head"><Sparkles size={12} /> 碎片 <b>{entry.shards}</b><small>赛后按胜负结算 · 用于突破</small></div>
+      <div className="growth-head"><Dumbbell size={12} /> {matName} <b>{inv[cls]}</b><small>升级/突破消耗 · 挑战与副本获取</small></div>
       <div className="growth-stats">
-        <button className={maxed ? '' : 'grown'} disabled={maxed || entry.xp < lvCost}
-          title={maxed ? `已达 ${entry.star} 星瓶颈，需要突破` : `升到 ${entry.level + 1} 级，全五维 +${LEVEL_GROWTH}%（消耗 ${lvCost} 经验）`}
+        <button className={maxed ? '' : 'grown'} disabled={maxed || entry.xp < lvCost || lvMatShort}
+          title={maxed ? `已达 ${entry.star} 星瓶颈，需要突破` : `升到 ${entry.level + 1} 级，全五维 +${LEVEL_GROWTH}%（消耗 ${lvCost} 经验 + ${lvMat} 份${matName}）`}
           onClick={() => command({ type: 'levelUp', id: player.id })}>
-          {maxed ? '已达瓶颈' : '升级'} <b>{maxed ? `需突破至 ${entry.star + 1} 星` : `Lv.${entry.level + 1} · ${lvCost} 经验`}</b>
+          {maxed ? '已达瓶颈' : '升级'} <b>{maxed ? `需突破至 ${entry.star + 1} 星` : `Lv.${entry.level + 1} · ${lvCost} 经验 + ${lvMat} 材料`}</b>
         </button>
-        <button className={entry.star >= MAX_STAR ? '' : 'grown'} disabled={entry.star >= MAX_STAR || !maxed || entry.shards < stCost}
-          title={entry.star >= MAX_STAR ? '已满星' : maxed ? `突破到 ${entry.star + 1} 星：等级上限 +10，全属性 +${STAR_GROWTH}%（消耗 ${stCost} 碎片）` : `需先升到 ${cap} 级瓶颈`}
+        <button className={entry.star >= MAX_STAR ? '' : 'grown'} disabled={entry.star >= MAX_STAR || !maxed || entry.shards < stCost || stMatShort}
+          title={entry.star >= MAX_STAR ? '已满星' : maxed ? `突破到 ${entry.star + 1} 星：等级上限 +10，全属性 +${STAR_GROWTH}%（消耗 ${stCost} 碎片 + ${stMat} 份${matName}）` : `需先升到 ${cap} 级瓶颈`}
           onClick={() => command({ type: 'starUp', id: player.id })}>
-          {entry.star >= MAX_STAR ? '已满星' : `突破 ★${entry.star + 1}`} <b>{entry.star >= MAX_STAR ? 'MAX' : maxed ? `${stCost} 碎片` : `需 Lv.${cap}`}</b>
+          {entry.star >= MAX_STAR ? '已满星' : `突破 ★${entry.star + 1}`} <b>{entry.star >= MAX_STAR ? 'MAX' : maxed ? `${stCost} 碎片 + ${stMat} 材料` : `需 Lv.${cap}`}</b>
         </button>
       </div>
       {player.passive2 && (
@@ -199,6 +209,11 @@ export default function Home() {
   const growth = useMemo(() => loadGrowth(), [snapshot.revision])
   const [detailId, setDetailId] = useState<string | null>(null)
   const detailPlayer = detailId ? getDefinition(detailId) : null
+  const [showSeason, setShowSeason] = useState(false)
+  const [showBadges, setShowBadges] = useState(false)
+  const seasonCleared = seasonProgress()
+  const badgeList = unlockedBadges()
+  const dailyFinished = dailyDone()
 
   /* —— 虚拟摇杆：左下角，八向输入 —— */
   const joystickRef = useRef<HTMLDivElement>(null)
@@ -298,6 +313,17 @@ export default function Home() {
               <button className="primary-button" onClick={() => command({ type: 'kickoff' })}><Play />开球</button>
               <button className="secondary-button" onClick={() => command({ type: 'roster' })}><Users />球员</button>
             </div>
+            <div className="menu-challenges">
+              <button className="challenge-button" disabled={dailyFinished} title={dailyFinished ? '明天再来' : '对手属性 +15%，完成得全系材料 +2、全队 +30 经验'} onClick={() => command({ type: 'challenge', mode: 'daily', level: 0 })}>
+                <Zap />{dailyFinished ? '每日挑战 · 今日已完成' : '每日挑战'}
+              </button>
+              <button className="challenge-button" title="10 关递进挑战，通关解锁下一关" onClick={() => setShowSeason(true)}>
+                <Flag />赛季闯关 {seasonCleared >= SEASON_LEVELS ? '· 已封神' : `· 第 ${seasonCleared + 1} 关`}
+              </button>
+              <button className="challenge-button" title="查看全部成就徽章" onClick={() => setShowBadges(true)}>
+                <Trophy />徽章墙 {badgeList.length}/{BADGES.length}
+              </button>
+            </div>
             <div className="rule-chips">
               <span><Timer />90 分钟</span><span><Users />4 对 4 + 门将</span><span><Zap />动态跟球视角</span><span><Swords />碰撞临场决断</span>
             </div>
@@ -340,7 +366,7 @@ export default function Home() {
                     <button className="card-select detail" onClick={() => setDetailId(player.id)}><span /><Eye />查看详情</button>
                   )}
                   <div className="card-visual">
-                    <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
+                    <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span><span className={`class-chip ${elementClassOf(player)}`}>{ELEMENT_CLASS_FULL[elementClassOf(player)]}</span></div>
                     <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
                   </div>
                   <p className="motto">“{player.motto}”</p>
@@ -379,7 +405,7 @@ export default function Home() {
                       <button className="card-select detail" onClick={() => setDetailId(player.id)}><span /><Eye />查看详情</button>
                     )}
                     <div className="card-visual">
-                      <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span></div>
+                      <div><span className="role-number">#{player.number}</span><p>{player.roleEn}</p><h2>{player.name}</h2><span className="role-name">{player.role}</span><span className={`class-chip ${elementClassOf(player)}`}>{ELEMENT_CLASS_FULL[elementClassOf(player)]}</span></div>
                       <span className="jersey-number" aria-hidden="true">{String(player.number).padStart(2, '0')}</span>
                     </div>
                     <p className="motto">“{player.motto}”</p>
@@ -501,7 +527,7 @@ export default function Home() {
               <div>
                 <p className="eyebrow"><span /> PLAYER FILE · #{detailPlayer.number}</p>
                 <h2>{detailPlayer.name}</h2>
-                <p className="detail-role">{detailPlayer.role} · {detailPlayer.roleEn}</p>
+                <p className="detail-role">{detailPlayer.role} · {detailPlayer.roleEn} · <span className={`class-chip ${elementClassOf(detailPlayer)}`}>{ELEMENT_CLASS_FULL[elementClassOf(detailPlayer)]}</span></p>
               </div>
               <button className="icon-button" onClick={() => setDetailId(null)} aria-label="关闭">✕</button>
             </div>
@@ -524,6 +550,63 @@ export default function Home() {
             <div className="passive"><Sparkles /><div><b>被动 · {detailPlayer.passive.name}</b><p>{detailPlayer.passive.description}</p></div></div>
             {detailPlayer.keeperPassive && <div className="passive keeper-passive"><Sparkles /><div><b>门将被动 · {detailPlayer.keeperPassive.name}</b><p>{detailPlayer.keeperPassive.description}</p></div></div>}
             <GrowthPanel player={detailPlayer} growth={growth} command={command} />
+          </section>
+        </div>
+      )}
+
+      {showSeason && (
+        <div className="modal-backdrop" onClick={() => setShowSeason(false)}>
+          <section className="game-modal season-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="detail-head">
+              <div>
+                <p className="eyebrow"><span /> SEASON MODE</p>
+                <h2>赛季闯关</h2>
+                <p className="detail-role">10 关递进挑战 · 每关对手属性 +7% · 通关得全系材料并解锁下一关</p>
+              </div>
+              <button className="icon-button" onClick={() => setShowSeason(false)} aria-label="关闭">✕</button>
+            </div>
+            <div className="season-grid">
+              {Array.from({ length: SEASON_LEVELS }, (_, i) => i + 1).map((level) => {
+                const cleared = level <= seasonCleared
+                const playable = level === seasonCleared + 1
+                return (
+                  <button key={level} className={`season-level ${cleared ? 'cleared' : playable ? 'playable' : 'locked'}`} disabled={!cleared && !playable}
+                    title={cleared ? '重新挑战本关' : playable ? `敌方属性 +${level * 7}%` : '先通过前一关'}
+                    onClick={() => { setShowSeason(false); command({ type: 'challenge', mode: 'season', level }) }}>
+                    <b>第 {level} 关</b>
+                    <small>{cleared ? '✓ 已通关 · 可重玩' : playable ? `挑战 · 敌方 +${level * 7}%` : '🔒 未解锁'}</small>
+                  </button>
+                )
+              })}
+            </div>
+            <p className="season-hint">需先在「开球」中选好 4 名场上球员与 1 名门将；比赛沿用你的当前阵容与养成数值。</p>
+          </section>
+        </div>
+      )}
+
+      {showBadges && (
+        <div className="modal-backdrop" onClick={() => setShowBadges(false)}>
+          <section className="game-modal badge-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="detail-head">
+              <div>
+                <p className="eyebrow"><span /> ACHIEVEMENTS</p>
+                <h2>徽章墙</h2>
+                <p className="detail-role">已解锁 {badgeList.length} / {BADGES.length} · 徽章随比赛、挑战与养成进度自动点亮</p>
+              </div>
+              <button className="icon-button" onClick={() => setShowBadges(false)} aria-label="关闭">✕</button>
+            </div>
+            <div className="badge-grid">
+              {BADGES.map((badge) => {
+                const got = badgeList.includes(badge.id)
+                return (
+                  <div key={badge.id} className={`badge ${got ? 'on' : ''}`}>
+                    <Trophy />
+                    <b>{badge.name}</b>
+                    <small>{badge.description}</small>
+                  </div>
+                )
+              })}
+            </div>
           </section>
         </div>
       )}

@@ -140,6 +140,8 @@ export interface MatchState {
   passSelectUid: string | null
   /** 开球流程：阵容选满后自动开局 */
   quickStart?: boolean
+  /** 挑战赛事：每日挑战 / 赛季闯关 */
+  challenge?: { mode: 'daily' | 'season'; level: number } | null
 }
 
 export interface Snapshot extends MatchState {
@@ -164,4 +166,5 @@ export type GameCommand =
   | { type: 'levelUp'; id: string }
   | { type: 'starUp'; id: string }
   | { type: 'unlockPassive2'; id: string }
+  | { type: 'challenge'; mode: 'daily' | 'season'; level: number }
   | { type: 'mute' }

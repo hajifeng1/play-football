@@ -1,6 +1,6 @@
 import { AudioSystem } from './audio'
 import { DEFAULT_KEEPER, DEFAULT_OUTFIELD, FIELD, KEEPER_PLAYERS, MATCH_DURATION, OUTFIELD_PLAYERS, PLAYERS, STAT_MAX, getDefinition } from './data'
-import { addShards, addXp, boostPercent, buyPassive2, entryOf, hasPassive2, levelCost, levelUp, levelCap, loadGrowth, starCost, starUp, PASSIVE2_COST, PASSIVE2_STAR } from './growth'
+import { BADGES, addMaterialsAll, addShards, addXp, boostPercent, bumpTotals, buyPassive2, checkBadges, dailyDone, entryOf, hasPassive2, levelCost, levelMatCost, levelUp, levelCap, loadGrowth, markDailyDone, seasonProgress, setSeasonProgress, starCost, starMatCost, starUp, PASSIVE2_COST, PASSIVE2_STAR } from './growth'
 import { storage } from './storage'
 import type { AttackCategory, DefenseCategory, DuelChoice, DuelMove, DuelState, GameCommand, InputAction, MatchState, MoveElement, Player, PlayerDefinition, Skill, Snapshot, Team } from './types'
 
@@ -24,7 +24,7 @@ export function createInitialSnapshot(selectedOutfield = DEFAULT_OUTFIELD, selec
     ball: { ownerId: null, x: 7, y: 4.55, vx: 0, vy: 0, pickupDelay: 0, lastTouchTeam: null, shotBy: null, goalIntent: false, keeperJudge: false },
     selectedId: null, locked: false, goalTimer: 0, message: '欢迎来到无限突破1·成长之路',
     logs: [], winner: null, muted, selectedOutfield: [...selectedOutfield], selectedKeeper, shotCharge: 0, charging: false,
-    duel: null, passSelectUid: null, quickStart: false, revision: 0, fps: 60,
+    duel: null, passSelectUid: null, quickStart: false, challenge: null, revision: 0, fps: 60,
   }
 }
 
@@ -83,9 +83,9 @@ export class Match {
 
   private definition(player: Player): PlayerDefinition { return getDefinition(player.definitionId) }
 
-  private makePlayer(definition: PlayerDefinition, team: Team, index: number, forceKeeper = false): Player {
+  private makePlayer(definition: PlayerDefinition, team: Team, index: number, forceKeeper = false, statScale = 1): Player {
     const grownStats = Object.fromEntries(
-      Object.entries(definition.stats).map(([key, value]) => [key, Math.min(STAT_MAX, Math.round(value * (1 + boostPercent(definition.id) / 100)))]),
+      Object.entries(definition.stats).map(([key, value]) => [key, Math.min(STAT_MAX, Math.round(value * (1 + boostPercent(definition.id) / 100) * statScale))]),
     ) as unknown as PlayerDefinition['stats']
     const maxEnergy = Math.round(55 + grownStats.stamina * .0375)
     return {
@@ -97,15 +97,23 @@ export class Match {
     }
   }
 
-  private setupMatch(outfield: string[], keeperId: string) {
+  private setupMatch(outfield: string[], keeperId: string, challenge: { mode: 'daily' | 'season'; level: number } | null = null) {
     this.random = mulberry32(20261205 + Date.now() % 100000)
+    /* 挑战赛事：对方全体属性按关卡提升 */
+    const aiBoost = challenge ? (challenge.mode === 'daily' ? 1.15 : 1 + challenge.level * .07) : 1
     const home = outfield.map((id, index) => this.makePlayer(getDefinition(id), 'home', index))
     home.push(this.makePlayer(getDefinition(keeperId), 'home', outfield.length, true))
     const awayOutfield = ['wangs', 'liyc', 'wangrz', 'chenmh']
-    const away = awayOutfield.map((id, index) => this.makePlayer(getDefinition(id), 'away', index))
-    away.push(this.makePlayer(getDefinition(keeperId === 'han' ? 'cen' : 'han'), 'away', awayOutfield.length, true))
+    const away = awayOutfield.map((id, index) => this.makePlayer(getDefinition(id), 'away', index, false, aiBoost))
+    away.push(this.makePlayer(getDefinition(keeperId === 'han' ? 'cen' : 'han'), 'away', awayOutfield.length, true, aiBoost))
     this.state.players = [...home, ...away]
     this.state.quickStart = false
+    this.state.challenge = challenge
+    if (challenge) {
+      this.log(challenge.mode === 'daily'
+        ? '每日挑战开始！对手属性提升 15%，获胜可得大量养成材料！'
+        : `赛季闯关 · 第 ${challenge.level} 关！对手属性提升 ${Math.round((aiBoost - 1) * 100)}%，通关解锁下一关！`, 'skill')
+    }
     this.state.homeScore = 0; this.state.awayScore = 0; this.state.timeLeft = MATCH_DURATION
     this.state.winner = null; this.state.logs = []; this.state.phase = 'playing'; this.state.locked = false
     this.state.goalTimer = 0; this.state.shotCharge = 0; this.state.charging = false; this.state.duel = null
@@ -1326,9 +1334,35 @@ export class Match {
     /* 碎片结算：按胜负发放，用于球员突破升星 */
     const resultShards = this.state.winner === 'home' ? 6 : this.state.winner === 'draw' ? 4 : 2
     this.state.players.filter((p) => p.team === 'home').forEach((p) => { addXp(p.definitionId, pool); addShards(p.definitionId, resultShards) })
+    /* 累计数据 + 徽章 */
+    bumpTotals({ matches: 1, wins: this.state.winner === 'home' ? 1 : 0, goals: this.state.homeScore, dribbles })
+    let extra = ''
+    /* 胜利小材料奖励 */
+    if (this.state.winner === 'home') addMaterialsAll(1)
+    /* 挑战赛事结算 */
+    const challenge = this.state.challenge
+    if (challenge?.mode === 'daily') {
+      markDailyDone()
+      bumpTotals({ daily: 1 })
+      addMaterialsAll(2)
+      this.state.players.filter((p) => p.team === 'home').forEach((p) => addXp(p.definitionId, 30))
+      extra = ' · 每日挑战完成：全系材料 +2、全队额外 +30 经验'
+    } else if (challenge?.mode === 'season' && this.state.winner === 'home') {
+      if (challenge.level === seasonProgress() + 1) {
+        setSeasonProgress(challenge.level)
+        bumpTotals({ seasonClears: 1 })
+      }
+      addMaterialsAll(2)
+      extra = ` · 通关第 ${challenge.level} 关：全系材料 +2，下一关已解锁`
+    } else if (challenge?.mode === 'season') {
+      extra = ` · 第 ${challenge.level} 关挑战失败，通关可解锁下一关`
+    }
+    const freshBadges = checkBadges()
     this.state.message = (this.state.winner === 'home' ? '胜利！你掌控了这片球场。' : this.state.winner === 'away' ? '比赛结束，调整战术再战。' : '势均力敌，本场战平。')
-      + ` · 全队每人 +${pool} 经验（胜负 ${resultXp} + 进球 ${this.state.homeScore * 15} + 过人 ${dribbles * 5}）、+${resultShards} 碎片`
+      + ` · 全队每人 +${pool} 经验（胜负 ${resultXp} + 进球 ${this.state.homeScore * 15} + 过人 ${dribbles * 5}）、+${resultShards} 碎片${extra}`
     this.log(this.state.message, this.state.winner === 'home' ? 'good' : 'neutral')
+    freshBadges.forEach((id) => this.log(`🏅 解锁徽章「${BADGES.find((b) => b.id === id)?.name ?? id}」！`, 'skill'))
+    if (freshBadges.length) this.audio.sfx('win')
     if (this.state.winner === 'home') {
       storage.set('wins', storage.get<number>('wins', 0) + 1); this.audio.sfx('win')
     } else this.audio.sfx('lose')
@@ -1379,7 +1413,7 @@ export class Match {
       const okBuy = levelUp(command.id)
       this.state.message = okBuy
         ? `${getDefinition(command.id).name} 升到 ${entry.level + 1} 级！五维全面提升`
-        : entry.level >= levelCap(entry.star) ? `${getDefinition(command.id).name} 已达当前星级等级上限，先突破` : `升级失败：需要 ${levelCost(entry.level)} 经验`
+        : entry.level >= levelCap(entry.star) ? `${getDefinition(command.id).name} 已达当前星级等级上限，先突破` : `升级失败：需要 ${levelCost(entry.level)} 经验 + ${levelMatCost(entry.level)} 份系别材料`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'starUp') {
@@ -1388,7 +1422,7 @@ export class Match {
       const okBuy = starUp(command.id)
       this.state.message = okBuy
         ? `${getDefinition(command.id).name} 突破成功，升到 ${entry.star + 1} 星！等级上限与属性加成提升`
-        : entry.level < levelCap(entry.star) ? `${getDefinition(command.id).name} 需先升到 ${levelCap(entry.star)} 级满级` : `突破失败：需要 ${starCost(entry.star)} 碎片`
+        : entry.level < levelCap(entry.star) ? `${getDefinition(command.id).name} 需先升到 ${levelCap(entry.star)} 级满级` : `突破失败：需要 ${starCost(entry.star)} 碎片 + ${starMatCost(entry.star)} 份系别材料`
       this.audio.sfx('ui'); this.changed(); return
     }
     if (command.type === 'unlockPassive2') {
@@ -1432,6 +1466,22 @@ export class Match {
       else { this.state.message = `还需要选择：场上球员 ${this.state.selectedOutfield.length} / 4，门将 1 名`; this.changed() }
       return
     }
+    if (command.type === 'challenge') {
+      if (command.mode === 'daily') {
+        if (dailyDone()) { this.state.message = '今日挑战已完成，明天再来！'; this.changed(); return }
+        if (this.state.selectedOutfield.length !== 4 || !this.state.selectedKeeper) { this.state.message = '请先在「开球」里选好 4 名场上球员与 1 名门将'; this.changed(); return }
+        this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper, { mode: 'daily', level: 0 })
+        return
+      }
+      const playable = seasonProgress() + 1
+      if (command.level < 1 || command.level > playable) {
+        this.state.message = command.level > playable ? `请先通过第 ${playable} 关` : '关卡无效'
+        this.changed(); return
+      }
+      if (this.state.selectedOutfield.length !== 4 || !this.state.selectedKeeper) { this.state.message = '请先在「开球」里选好 4 名场上球员与 1 名门将'; this.changed(); return }
+      this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper, { mode: 'season', level: command.level })
+      return
+    }
     if (command.type === 'duel') { this.resolveDuel(command.choice); return }
     if (command.type === 'duelCategory') { this.pickDuelCategory(command.category); return }
     if (command.type === 'duelMove') { this.resolveMoveDuel(command.move); return }
@@ -1439,7 +1489,7 @@ export class Match {
       this.state.phase = 'paused'; this.input = { ...emptyInput }; this.changed(); return
     }
     if (command.type === 'resume' && this.state.phase === 'paused') { this.state.phase = 'playing'; this.changed(); return }
-    if (command.type === 'restart' && this.state.phase !== 'menu') { this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper); return }
+    if (command.type === 'restart' && this.state.phase !== 'menu') { this.setupMatch(this.state.selectedOutfield, this.state.selectedKeeper, this.state.challenge); return }
     if (command.type === 'roster') { this.state.phase = 'roster'; this.state.quickStart = false; this.state.locked = false; this.state.duel = null; this.duelPassPending = null; this.state.passSelectUid = null; this.input = { ...emptyInput }; this.changed(); return }
     if (command.type === 'switch') { this.switchPlayer(); return }
     if (command.type === 'menu') {
